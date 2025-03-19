@@ -10,12 +10,24 @@ from backtest_engine import BacktestEngine
 from backtest_config import BacktestConfig
 import sys
 import os
+from datetime import datetime
 
-# Configure logging
+# Create logs directory if it doesn't exist
+logs_dir = "backtester/logs"
+os.makedirs(logs_dir, exist_ok=True)
+
+# Generate a filename with the current timestamp
+timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+log_filename = f"{timestamp}.log"
+
+# Configure logging to write to the timestamped file
 logging.basicConfig(
     level=logging.INFO,
-    format='%(message)s'
+    format='%(message)s',
+    filename=os.path.join(logs_dir, log_filename),
+    filemode='w'
 )
+
 logger = logging.getLogger(__name__)
 
 
