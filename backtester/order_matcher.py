@@ -1,3 +1,11 @@
+"""
+Order Matcher Module
+
+This module implements order matching functionality for the backtesting engine.
+It handles matching orders against both the order book and market trades, enforcing
+position limits and maintaining proper order execution logic.
+"""
+
 import pandas as pd
 import numpy as np
 from datamodel import OrderDepth, TradingState, Order, Trade, Listing, Observation
@@ -11,18 +19,45 @@ logger = logging.getLogger(__name__)
 
 
 class MarketTrade:
-    """Class to track remaining buy/sell quantities for market trades"""
+    """
+    Helper class to track remaining quantities for market trades.
+
+    This class maintains separate counters for buy and sell quantities
+    to ensure proper matching against market trades.
+    """
 
     def __init__(self, trade: Trade, buy_quantity: int, sell_quantity: int):
+        """
+        Initialize a market trade tracker.
+
+        Args:
+            trade (Trade): The original trade object
+            buy_quantity (int): Remaining quantity available for buy orders
+            sell_quantity (int): Remaining quantity available for sell orders
+        """
         self.trade = trade
         self.buy_quantity = buy_quantity
         self.sell_quantity = sell_quantity
 
 
 class OrderMatcher:
-    """Handles matching orders against the order book"""
+    """
+    Handles the matching of orders against the order book and market trades.
+
+    This class implements the core order matching logic, including:
+    - Matching orders against the order book at best prices
+    - Matching remaining orders against market trades
+    - Enforcing position limits
+    - Tracking executed trades and cash flows
+    """
 
     def __init__(self, config: Any):
+        """
+        Initialize the order matcher with configuration settings.
+
+        Args:
+            config: Configuration object containing trading parameters
+        """
         self.config = config
 
     def match_orders(
@@ -37,6 +72,13 @@ class OrderMatcher:
         """
         Match orders against the order book at best prices, then against market trades.
 
+        The matching process follows these steps:
+        1. Enforce position limits
+        2. For each symbol:
+           a. Match orders against the order book
+           b. Match remaining orders against market trades
+           c. Track executed trades and update positions
+
         Args:
             orders: Dictionary mapping symbols to lists of orders
             order_book: Dictionary mapping symbols to OrderDepth objects
@@ -46,7 +88,11 @@ class OrderMatcher:
             timestamp: Current timestamp
 
         Returns:
-            tuple: (executed_trades, unfilled_orders, cash_delta, updated_positions)
+            tuple containing:
+            - executed_trades: Dictionary of executed trades by symbol
+            - unfilled_orders: Dictionary of unfilled orders by symbol
+            - cash_delta: Dictionary of cash changes by symbol
+            - updated_positions: Dictionary of updated positions by symbol
         """
         executed_trades = defaultdict(list)
         unfilled_orders = defaultdict(list)
@@ -120,7 +166,15 @@ class OrderMatcher:
     ) -> None:
         """
         Enforce position limits by removing ALL orders for a product if ANY would exceed limits.
-        This matches the reference implementation's behavior.
+
+        This implements a strict position limit enforcement where:
+        - If any order would cause a position limit violation, all orders for that product are rejected
+        - This matches the reference implementation's behavior
+
+        Args:
+            orders: Dictionary of orders by symbol
+            positions: Current positions by symbol
+            position_limits: Position limits by symbol
         """
         products_to_remove = []
 
@@ -153,7 +207,23 @@ class OrderMatcher:
         symbol: str,
         timestamp: int
     ) -> List[Trade]:
-        """Match an order against the order book"""
+        """
+        Match an order against the order book.
+
+        Routes the order to the appropriate matching function based on whether
+        it's a buy or sell order.
+
+        Args:
+            order: The order to match
+            order_depth: Current order book depth
+            positions: Current positions
+            cash_delta: Cash flow tracking
+            symbol: Trading symbol
+            timestamp: Current timestamp
+
+        Returns:
+            List of executed trades
+        """
         if order.quantity > 0:
             return self._match_buy_order(order, order_depth, positions, cash_delta, symbol, timestamp)
         elif order.quantity < 0:
@@ -169,7 +239,27 @@ class OrderMatcher:
         symbol: str,
         timestamp: int
     ) -> List[Trade]:
-        """Match a buy order against the order book"""
+        """
+        Match a buy order against the order book.
+
+        Process:
+        1. Find all sell orders with prices <= order price
+        2. Match at best prices first
+        3. Update positions and cash flow
+        4. Update order book
+        5. Continue until order is filled or no more matches
+
+        Args:
+            order: The buy order to match
+            order_depth: Current order book depth
+            positions: Current positions
+            cash_delta: Cash flow tracking
+            symbol: Trading symbol
+            timestamp: Current timestamp
+
+        Returns:
+            List of executed trades
+        """
         trades = []
 
         # Get matching sell orders (prices <= order price)
@@ -222,7 +312,27 @@ class OrderMatcher:
         symbol: str,
         timestamp: int
     ) -> List[Trade]:
-        """Match a sell order against the order book"""
+        """
+        Match a sell order against the order book.
+
+        Process:
+        1. Find all buy orders with prices >= order price
+        2. Match at best prices first (highest to lowest)
+        3. Update positions and cash flow
+        4. Update order book
+        5. Continue until order is filled or no more matches
+
+        Args:
+            order: The sell order to match
+            order_depth: Current order book depth
+            positions: Current positions
+            cash_delta: Cash flow tracking
+            symbol: Trading symbol
+            timestamp: Current timestamp
+
+        Returns:
+            List of executed trades
+        """
         trades = []
 
         # Get matching buy orders (prices >= order price), sorted high to low

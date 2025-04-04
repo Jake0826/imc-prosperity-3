@@ -1,3 +1,10 @@
+"""
+Backtest Engine Module
+
+This module implements a backtesting engine for trading strategies. It simulates market conditions
+and executes trades based on a trader's strategy, tracking positions, PnL, and market interactions.
+"""
+
 import pandas as pd
 import numpy as np
 from datamodel import OrderDepth, TradingState, Order, Trade, Listing, Observation
@@ -17,9 +24,26 @@ logger = logging.getLogger(__name__)
 
 
 class BacktestEngine:
-    """Main backtesting engine"""
+    """
+    Main backtesting engine that simulates market conditions and executes trading strategies.
+
+    This class handles:
+    - Loading and preprocessing market data
+    - Simulating order book and market trades
+    - Executing trader strategies
+    - Matching orders and updating positions
+    - Calculating PnL
+    - Logging simulation results
+    """
 
     def __init__(self, config: BacktestConfig, trader_class):
+        """
+        Initialize the backtesting engine with configuration and trader strategy.
+
+        Args:
+            config (BacktestConfig): Configuration settings for the backtest
+            trader_class: The trader strategy class to be used for decision making
+        """
         self.config = config
         self.trader_class = trader_class
         self.order_matcher = OrderMatcher(config)
@@ -33,14 +57,18 @@ class BacktestEngine:
         self.trader = trader_class()
 
     def initialize_data(self) -> Tuple[pd.DataFrame, pd.DataFrame]:
-        """Load and preprocess price and trade data"""
-        # Load data
+        """
+        Load and preprocess price and trade data from CSV files.
+
+        Returns:
+            Tuple[pd.DataFrame, pd.DataFrame]: Processed price and trade dataframes
+        """
+        # Load data from configured file paths
         prices_df = pd.read_csv(self.config.file_paths['prices'], sep=";")
         trades_df = pd.read_csv(self.config.file_paths['trades'], sep=";")
 
-        # Ensure mid_price is calculated
+        # Calculate mid prices if not present
         if 'mid_price' not in prices_df.columns:
-            # Calculate mid price where both bid and ask are available
             prices_df['mid_price'] = np.nan
             mask = (~np.isnan(prices_df['bid_price_1'])) & (
                 ~np.isnan(prices_df['ask_price_1']))
@@ -52,7 +80,21 @@ class BacktestEngine:
         return prices_df, trades_df
 
     def run(self) -> Tuple[Dict[str, float], Dict[str, int]]:
-        """Execute the backtest"""
+        """
+        Execute the complete backtest simulation.
+
+        This method:
+        1. Loads market data
+        2. Iterates through each timestamp
+        3. Updates market state
+        4. Executes trader strategy
+        5. Processes orders and updates positions
+        6. Calculates PnL
+        7. Logs results
+
+        Returns:
+            Tuple[Dict[str, float], Dict[str, int]]: Final PnL and positions
+        """
         prices_df, trades_df = self.initialize_data()
 
         # Initialize for tracking trades
@@ -110,12 +152,12 @@ class BacktestEngine:
 
             # Log all results for this timestamp
             self._log_timestamp_results(
-                timestamp, 
-                own_trades, 
-                market_trades, 
-                order_book, 
-                raw_market_trades, 
-                orders, 
+                timestamp,
+                own_trades,
+                market_trades,
+                order_book,
+                raw_market_trades,
+                orders,
                 filled_orders
             )
 
@@ -124,8 +166,6 @@ class BacktestEngine:
             self.pnl, self.positions, prices_df
         )
 
-
-        
         logger.info(f"\nFinal PnL: {final_pnl}")
 
         return final_pnl, final_positions
@@ -140,9 +180,20 @@ class BacktestEngine:
         orders: Dict[str, List[Order]],
         filled_orders: Dict[str, List[Trade]]
     ) -> None:
-        """Log the results of the simulation for the current timestamp."""
+        """
+        Log detailed results for the current simulation timestamp.
+
+        Args:
+            timestamp (int): Current simulation timestamp
+            own_trades (Dict[str, List[Trade]]): Trades executed by our strategy
+            market_trades (Dict[str, List[Trade]]): All market trades
+            order_book (Dict[str, OrderDepth]): Current order book state
+            raw_market_trades (Dict[str, List[Trade]]): Unfiltered market trades
+            orders (Dict[str, List[Order]]): Orders submitted by our strategy
+            filled_orders (Dict[str, List[Trade]]): Orders that were filled
+        """
         logger.info(f"\n===== Timestamp: {timestamp} =====")
-        
+
         # Log order book
         detailed_order_book = {}
         for symbol, depth in order_book.items():
@@ -151,7 +202,7 @@ class BacktestEngine:
                 "sell_orders": depth.sell_orders
             }
         logger.info(f"OrderBook: {detailed_order_book}")
-        
+
         # Log raw market trades
         detailed_market_trades = {}
         for symbol, trades_list in raw_market_trades.items():
@@ -165,19 +216,19 @@ class BacktestEngine:
                 } for trade in trades_list
             ]
         logger.info(f"Market Trades: {detailed_market_trades}")
-        
+
         # Log submitted orders
         detailed_orders = {}
         for symbol, orders_list in orders.items():
             detailed_orders[symbol] = [
                 {
-                    "price": order.price, 
-                    "quantity": order.quantity, 
+                    "price": order.price,
+                    "quantity": order.quantity,
                     "side": "BUY" if order.quantity > 0 else "SELL"
                 } for order in orders_list
             ]
         logger.info(f"Submitted Orders: {detailed_orders}")
-        
+
         # Log filled orders
         detailed_filled_orders = {}
         for symbol, trades_list in filled_orders.items():
@@ -191,15 +242,16 @@ class BacktestEngine:
                 } for trade in trades_list
             ]
         logger.info(f"Filled Orders: {detailed_filled_orders}")
-        
+
         # Log current positions and PnL
         logger.info(f"Current Positions: {self.positions}")
         logger.info(f"Current PnL: {self.pnl}")
-        
+
         # Log own trades in a readable format
         logger.info("Trade Summary:")
         for symbol, trades in own_trades.items():
             if trades:
                 for trade in trades:
                     direction = "BUY" if trade.buyer == self.config.submission_id else "SELL"
-                    logger.info(f"  {direction} {trade.quantity} {symbol} @ {trade.price}")
+                    logger.info(
+                        f"  {direction} {trade.quantity} {symbol} @ {trade.price}")

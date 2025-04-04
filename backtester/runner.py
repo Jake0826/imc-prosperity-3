@@ -1,3 +1,13 @@
+"""
+Backtest Runner Module
+
+This module serves as the entry point for running backtests. It handles:
+- Setting up logging with timestamped files
+- Configuring the backtest environment
+- Loading and running the trading strategy
+- Executing the backtest simulation
+"""
+
 import pandas as pd
 import numpy as np
 from datamodel import OrderDepth, TradingState, Order, Trade, Listing, Observation
@@ -32,19 +42,31 @@ logger = logging.getLogger(__name__)
 
 
 def run_backtest():
-    """Entry point to run the backtest"""
+    """
+    Entry point to run the backtest simulation.
+
+    This function:
+    1. Sets up the backtest configuration
+    2. Loads the trading strategy
+    3. Creates and runs the backtest engine
+    4. Returns final PnL and positions
+
+    Returns:
+        Tuple[Dict[str, float], Dict[str, int]]: Final PnL and positions
+    """
     # Configuration
     config = BacktestConfig(
         round_number=0,
         file_paths={
-            'prices': "imc-prosperity-2-data/round0/prices_round_0_day_-2.csv",
-            'trades': "imc-prosperity-2-data/round0/trades_round_0_day_-2_nn.csv"
+            'prices': "data/imc_prosperity_2/round1/prices_round_1_day_-1.csv",
+            'trades': "data/imc_prosperity_2/round1/trades_round_1_day_-1_nn.csv"
         }
     )
 
-    #I forgot how to import classes the normal way GGs
-    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from algorithms.jmerle_round1 import Trader
+    # Add parent directory to Python path to import trading strategy
+    sys.path.append(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__))))
+    from algorithmic_trading.tutorial.jmerle_round1 import Trader
 
     # Create and run backtest engine
     engine = BacktestEngine(config, Trader)
