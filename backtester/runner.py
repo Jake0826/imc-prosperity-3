@@ -54,19 +54,32 @@ def run_backtest():
     Returns:
         Tuple[Dict[str, float], Dict[str, int]]: Final PnL and positions
     """
-    # Configuration
-    config = BacktestConfig(
-        round_number=0,
-        file_paths={
-            'prices': "data/imc_prosperity_2/round1/prices_round_1_day_-1.csv",
-            'trades': "data/imc_prosperity_2/round1/trades_round_1_day_-1_nn.csv"
-        }
-    )
+    # Create the configuration with default values
+    # Users can modify the BacktestConfig class to change these defaults
+    config = BacktestConfig(round_number=0)
 
     # Add parent directory to Python path to import trading strategy
     sys.path.append(os.path.dirname(
         os.path.dirname(os.path.abspath(__file__))))
-    from algorithmic_trading.tutorial.jmerle_round1 import Trader
+
+    # Parse the import statement to get module and class names
+    import_statement = config.trader_import
+    # Example: "from algorithmic_trading.tutorial.Trader import Trader"
+    parts = import_statement.split()
+    if len(parts) >= 4 and parts[0] == "from" and parts[2] == "import":
+        module_path = parts[1]
+        class_name = parts[3]
+
+        # Import the module
+        import importlib
+        module = importlib.import_module(module_path)
+
+        # Get the class from the module
+        Trader = getattr(module, class_name)
+    else:
+        # Fallback to default import if the format is unexpected
+        raise ValueError(
+            "Invalid import statement format. Expected format: 'from module_path import class_name'")
 
     # Create and run backtest engine
     engine = BacktestEngine(config, Trader)

@@ -48,6 +48,11 @@ class BacktestEngine:
         self.trader_class = trader_class
         self.order_matcher = OrderMatcher(config)
         self.positions = copy.deepcopy(config.initial_positions)
+        # Initialize both realized and unrealized PnL
+        self.realized_pnl = {
+            symbol: 0.0 for symbol in config.tickers + ['total']}
+        self.unrealized_pnl = {
+            symbol: 0.0 for symbol in config.tickers + ['total']}
         self.pnl = {symbol: 0.0 for symbol in config.tickers + ['total']}
         self.listings = {
             symbol: Listing(symbol=symbol, product=symbol,
@@ -67,15 +72,34 @@ class BacktestEngine:
         prices_df = pd.read_csv(self.config.file_paths['prices'], sep=";")
         trades_df = pd.read_csv(self.config.file_paths['trades'], sep=";")
 
-        # Calculate mid prices if not present
+        # Check if mid_price column exists, create it if not
         if 'mid_price' not in prices_df.columns:
             prices_df['mid_price'] = np.nan
-            mask = (~np.isnan(prices_df['bid_price_1'])) & (
-                ~np.isnan(prices_df['ask_price_1']))
-            prices_df.loc[mask, 'mid_price'] = (
-                prices_df.loc[mask, 'bid_price_1'] +
-                prices_df.loc[mask, 'ask_price_1']
-            ) / 2
+
+        # Sort by timestamp to ensure we process in chronological order
+        prices_df = prices_df.sort_values('timestamp')
+
+        # Process each row to calculate or update mid prices
+        for idx, row in prices_df.iterrows():
+            bid_price = row['bid_price_1']
+            ask_price = row['ask_price_1']
+
+            # Only update mid_price if it's NaN
+            if np.isnan(prices_df.at[idx, 'mid_price']):
+                # If we have both bid and ask, calculate midprice
+                if not np.isnan(bid_price) and not np.isnan(ask_price):
+                    midprice = (bid_price + ask_price) / 2
+                # If we only have bid price, use it as midprice
+                elif not np.isnan(bid_price):
+                    midprice = bid_price
+                # If we only have ask price, use it as midprice
+                elif not np.isnan(ask_price):
+                    midprice = ask_price
+                # If we have neither, leave as NaN
+                else:
+                    midprice = np.nan
+
+                prices_df.at[idx, 'mid_price'] = midprice
 
         return prices_df, trades_df
 
@@ -146,13 +170,42 @@ class BacktestEngine:
                 )
             )
 
-            # Step 4e: Update PnL based on cash flow from trades
-            self.pnl = PnLCalculator.update_pnl(self.pnl, cash_flow)
+            # Step 4e: Update realized PnL based on cash flow from trades
+            self.realized_pnl = PnLCalculator.update_pnl(
+                self.realized_pnl, cash_flow)
 
-            # Step 4f: Update own trades for next iteration
+            # Step 4f: Calculate unrealized PnL based on current positions and mid prices
+            for symbol in self.config.tickers:
+                self.unrealized_pnl[symbol] = 0.0
+
+                if self.positions.get(symbol, 0) != 0:
+                    # Get the current mid price for this symbol
+                    current_prices = prices_df[prices_df['timestamp']
+                                               == timestamp]
+                    symbol_prices = current_prices[current_prices['product'] == symbol]
+
+                    if not symbol_prices.empty and not np.isnan(symbol_prices.iloc[0]['mid_price']):
+                        mid_price = symbol_prices.iloc[0]['mid_price']
+                        self.unrealized_pnl[symbol] = self.positions.get(
+                            symbol, 0) * mid_price
+
+            # Calculate total unrealized PnL
+            self.unrealized_pnl['total'] = sum(self.unrealized_pnl.values())
+
+            # Combine realized and unrealized PnL
+            for symbol in self.config.tickers + ['total']:
+                self.pnl[symbol] = self.realized_pnl[symbol] + \
+                    self.unrealized_pnl[symbol]
+
+            # Log the PnL components
+            logger.info(f"Realized PnL: {self.realized_pnl}")
+            logger.info(f"Unrealized PnL: {self.unrealized_pnl}")
+            logger.info(f"Total PnL: {self.pnl}")
+
+            # Step 4g: Update own trades for next iteration
             own_trades = filled_orders
 
-            # Step 4g: Log results for this timestamp
+            # Step 4h: Log results for this timestamp
             self._log_timestamp_results(
                 timestamp=timestamp,
                 own_trades=own_trades,
@@ -163,8 +216,9 @@ class BacktestEngine:
             )
 
         # Step 5: Calculate final PnL after liquidating positions
+        # For final PnL, we only need to consider realized PnL since positions will be liquidated
         final_pnl, final_positions = PnLCalculator.calculate_final_pnl(
-            self.pnl, self.positions, prices_df
+            self.realized_pnl, self.positions, prices_df
         )
 
         logger.info(f"\nFinal PnL: {final_pnl}")

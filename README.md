@@ -11,7 +11,7 @@ Stay in the main directory then run
 
 python backtester/runner.py
 
-I want to note that make sure to check out runner.py and make the following updates:
+I want to note that make sure to check out backtest_config.py and make the following updates:
 
 Make sure 
 

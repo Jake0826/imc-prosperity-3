@@ -27,23 +27,28 @@ class BacktestConfig:
     - Initial positions and trading parameters
     """
 
-    def __init__(self, round_number: int, file_paths: Dict[str, str]):
+    def __init__(self, round_number: int, file_paths: Dict[str, str] = None, trader_import: str = None):
         """
         Initialize backtesting configuration.
 
         Args:
             round_number (int): The trading round number
-            file_paths (Dict[str, str]): Paths to market data files
+            file_paths (Dict[str, str], optional): Paths to market data files
+            trader_import (str, optional): The import statement for the trader module
         """
         self.round = round_number
-        self.file_paths = file_paths
-        self.position_limits = {'AMETHYSTS': 20, 'STARFRUIT': 20}
+
+
+        self.file_paths = {
+            'prices': "data/imc_prosperity_3/round0/prices_round_0_day_-2.csv",
+            'trades': "data/imc_prosperity_3/round0/trades_round_0_day_-2.csv"
+        }
+
+        self.trader_import = "from algorithmic_trading.tutorial.Trader import Trader"
+
+
+        self.position_limits = {'RAINFOREST_RESIN': 50, 'KELP': 50}
         self.submission_id = "YOU"
 
-        # Map rounds to their respective tickers
-        self.round_to_tickers = {0: ['STARFRUIT', 'AMETHYSTS']}
-        if self.round not in self.round_to_tickers:
-            raise ValueError(f"Invalid round number: {self.round}")
-
-        self.tickers = self.round_to_tickers[self.round]
+        self.tickers = ['RAINFOREST_RESIN', 'KELP']
         self.initial_positions = {symbol: 0 for symbol in self.tickers}

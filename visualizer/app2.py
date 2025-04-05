@@ -178,17 +178,15 @@ def main():
         products = data['products']
 
         # Calculate unrealized PnL
-        unrealized_pnl_df = calculate_unrealized_pnl(
-            positions_df, order_books, timestamps)
+        #unrealized_pnl_df = calculate_unrealized_pnl(positions_df, order_books, timestamps)
 
         # Calculate total PnL (realized + unrealized) for each product
         total_pnl_df = pnl_df.copy()
         total_pnl_df['Total'] = 0
         for product in products:
-            if product in unrealized_pnl_df.columns:
-                total_pnl_df[product] = pnl_df[product] + \
-                    unrealized_pnl_df[product]
-                total_pnl_df['Total'] += total_pnl_df[product]
+            #if product in unrealized_pnl_df.columns:
+                #total_pnl_df[product] = pnl_df[product] + unrealized_pnl_df[product]
+            total_pnl_df['Total'] += total_pnl_df[product]
 
         # Add download buttons for all data
         if uploaded_file is not None:
@@ -329,14 +327,22 @@ def main():
             with col1:
                 st.subheader("Total PnL by Product")
                 fig_pnl, ax_pnl = plt.subplots(figsize=(10, 6))
+
+                # Skip the first timestamp
+                plot_timestamps = timestamps#[1:] if len( timestamps) > 1 else timestamps
+
                 for product in products:
                     if product in total_pnl_df.columns:
-                        ax_pnl.plot(
-                            timestamps, total_pnl_df[product], label=product)
+                        # Get data starting from second timestamp
+                        plot_data = total_pnl_df.loc[plot_timestamps, product] if len(
+                            total_pnl_df) > 1 else total_pnl_df[product]
+                        ax_pnl.plot(plot_timestamps, plot_data, label=product)
 
                 # Add total PnL line
-                ax_pnl.plot(
-                    timestamps, total_pnl_df['Total'], label='Total', linewidth=2, color='black')
+                plot_total = total_pnl_df.loc[plot_timestamps, 'Total'] if len(
+                    total_pnl_df) > 1 else total_pnl_df['Total']
+                ax_pnl.plot(plot_timestamps, plot_total,
+                            label='Total', linewidth=2, color='black')
 
                 ax_pnl.set_xlabel("Timestamp")
                 ax_pnl.set_ylabel("Total PnL")
@@ -347,10 +353,17 @@ def main():
             with col2:
                 st.subheader("Positions by Product")
                 fig_pos, ax_pos = plt.subplots(figsize=(10, 6))
+
+                # Skip the first timestamp
+                plot_timestamps = timestamps#[1:] if len( timestamps) > 1 else timestamps
+
                 for product in products:
                     if product in positions_df.columns:
-                        ax_pos.plot(
-                            timestamps, positions_df[product], label=product)
+                        # Get data starting from second timestamp
+                        plot_data = positions_df.loc[plot_timestamps, product] if len(
+                            positions_df) > 1 else positions_df[product]
+                        ax_pos.plot(plot_timestamps, plot_data, label=product)
+
                 ax_pos.set_xlabel("Timestamp")
                 ax_pos.set_ylabel("Position Size")
                 ax_pos.legend()
@@ -731,7 +744,7 @@ def main():
                     bids_df = bids_df.sort_values('Price', ascending=False)
                     bids_df = bids_df[['Price', 'Quantity']]
                     bids_df.columns = ['Price', 'Size']
-                    bids_df = bids_df.head(4)  # Limit to 4 rows
+                    bids_df = bids_df.head(3)  # Limit to 4 rows
 
                     # Get top 4 asks
                     asks_df = order_book_df[order_book_df['Side'] == 'Ask'].copy(
@@ -739,7 +752,7 @@ def main():
                     asks_df = asks_df.sort_values('Price', ascending=True)
                     asks_df = asks_df[['Price', 'Quantity']]
                     asks_df.columns = ['Price', 'Size']
-                    asks_df = asks_df.head(4)  # Limit to 4 rows
+                    asks_df = asks_df.head(3)  # Limit to 4 rows
 
                     # Create a combined table
                     combined_data = []
@@ -815,6 +828,60 @@ def main():
                 st.warning(
                     f"No order book data available for {selected_product} at this timestamp.")
 
+            # Display market trades for the selected product and timestamp
+            st.markdown("#### Market Trades")
+
+            if selected_timestamp in market_trades:
+                market_trades_data = market_trades[selected_timestamp]
+
+                if market_trades_data and selected_product in market_trades_data:
+                    # Create a DataFrame for market trades
+                    market_trades_list = []
+                    for trade in market_trades_data[selected_product]:
+                        market_trades_list.append({
+                            'Time': trade.get('timestamp', 'N/A'),
+                            'Quantity': trade.get('quantity', 'N/A'),
+                            'Price': trade.get('price', 'N/A'),
+                            'Buyer': trade.get('buyer', 'N/A'),
+                            'Seller': trade.get('seller', 'N/A'),
+                        })
+
+                    market_trades_df = pd.DataFrame(market_trades_list)
+
+                    if not market_trades_df.empty:
+                        # Sort by time if available
+                        if 'Time' in market_trades_df.columns:
+                            market_trades_df = market_trades_df.sort_values(
+                                'Time', ascending=False)
+
+                        # Display the market trades
+                        st.dataframe(market_trades_df,
+                                     use_container_width=True)
+
+                        # Create a summary of market trades
+                        st.markdown("**Summary**")
+
+                        total_quantity = market_trades_df['Quantity'].sum()
+                        avg_price = market_trades_df['Price'].mean()
+                        num_trades = len(market_trades_df)
+
+                        col1, col2, col3 = st.columns(3)
+                        with col1:
+                            st.metric("Total Quantity", total_quantity)
+                        with col2:
+                            st.metric("Average Price", f"{avg_price:.2f}")
+                        with col3:
+                            st.metric("Number of Trades", num_trades)
+                    else:
+                        st.info(
+                            f"No market trades for {selected_product} at this timestamp.")
+                else:
+                    st.info(
+                        f"No market trades for {selected_product} at this timestamp.")
+            else:
+                st.info(
+                    f"No market trades data available for {selected_product} at this timestamp.")
+
             # Display own trades for the selected product and timestamp
             st.markdown("#### Own Trades")
 
@@ -872,60 +939,6 @@ def main():
             else:
                 st.info(
                     f"No filled orders data available for {selected_product} at this timestamp.")
-
-            # Display market trades for the selected product and timestamp
-            st.markdown("#### Market Trades")
-
-            if selected_timestamp in market_trades:
-                market_trades_data = market_trades[selected_timestamp]
-
-                if market_trades_data and selected_product in market_trades_data:
-                    # Create a DataFrame for market trades
-                    market_trades_list = []
-                    for trade in market_trades_data[selected_product]:
-                        market_trades_list.append({
-                            'Time': trade.get('timestamp', 'N/A'),
-                            'Quantity': trade.get('quantity', 'N/A'),
-                            'Price': trade.get('price', 'N/A'),
-                            'Buyer': trade.get('buyer', 'N/A'),
-                            'Seller': trade.get('seller', 'N/A'),
-                        })
-
-                    market_trades_df = pd.DataFrame(market_trades_list)
-
-                    if not market_trades_df.empty:
-                        # Sort by time if available
-                        if 'Time' in market_trades_df.columns:
-                            market_trades_df = market_trades_df.sort_values(
-                                'Time', ascending=False)
-
-                        # Display the market trades
-                        st.dataframe(market_trades_df,
-                                     use_container_width=True)
-
-                        # Create a summary of market trades
-                        st.markdown("**Summary**")
-
-                        total_quantity = market_trades_df['Quantity'].sum()
-                        avg_price = market_trades_df['Price'].mean()
-                        num_trades = len(market_trades_df)
-
-                        col1, col2, col3 = st.columns(3)
-                        with col1:
-                            st.metric("Total Quantity", total_quantity)
-                        with col2:
-                            st.metric("Average Price", f"{avg_price:.2f}")
-                        with col3:
-                            st.metric("Number of Trades", num_trades)
-                    else:
-                        st.info(
-                            f"No market trades for {selected_product} at this timestamp.")
-                else:
-                    st.info(
-                        f"No market trades for {selected_product} at this timestamp.")
-            else:
-                st.info(
-                    f"No market trades data available for {selected_product} at this timestamp.")
 
 
 if __name__ == "__main__":

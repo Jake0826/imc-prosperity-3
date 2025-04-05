@@ -112,4 +112,6 @@ class PnLCalculator:
         logger.info(f"PnL After Liquidation: {final_pnl}")
         logger.info(f"Final Positions After Liquidation: {final_positions}")
 
+        print(f"Final PnL: {final_pnl}")
+
         return final_pnl, final_positions
