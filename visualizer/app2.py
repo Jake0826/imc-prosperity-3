@@ -21,7 +21,7 @@ def parse_log_file(uploaded_file):
     filled_orders = {}
 
     # Compile regex patterns once (improves performance)
-    timestamp_pattern = re.compile(r"===== Timestamp: (\d+) =====")
+    timestamp_pattern = re.compile(r"===== Processing Timestamp: (\d+) =====")
     pnl_pattern = re.compile(r"Current PnL: (.*?)\n")
     positions_pattern = re.compile(r"Current Positions: (.*?)\n")
     orderbook_pattern = re.compile(r"OrderBook: (.*?)\n")
@@ -619,8 +619,8 @@ def main():
 
                         st.pyplot(fig_volume, use_container_width=True)
 
-        # Create a container for the timestamp deep dive
-        st.subheader("Timestamp Deep Dive")
+        # Create a container for the product deep dive
+        st.subheader("Product Deep Dive")
 
         # Create a timestamp selector
         min_timestamp = min(timestamps)
@@ -653,332 +653,279 @@ def main():
         # Display the selected timestamp
         st.markdown(f"**Selected timestamp:** {selected_timestamp}")
 
-        # Create a container for the deep dive data
-        deep_dive_container = st.container()
+        # Create a product selector
+        selected_product = st.selectbox(
+            "Select a product to view details",
+            products
+        )
 
-        with deep_dive_container:
-            # Create tabs for different data types
-            tab1, tab2, tab3, tab4 = st.tabs(
-                ["Positions & PnL", "Order Books", "Own Trades", "Market Trades"])
+        # Create a container for the product deep dive data
+        product_deep_dive_container = st.container()
 
-            with tab1:
-                # Display positions and PnL for the selected timestamp
-                st.markdown("### Positions and PnL")
+        with product_deep_dive_container:
+            st.markdown(
+                f"### {selected_product} Details at Timestamp {selected_timestamp}")
 
-                # Get positions for the selected timestamp
-                if selected_timestamp in positions_df.index:
-                    positions = positions_df.loc[selected_timestamp]
+            # Display position and PnL for the selected product and timestamp
+            st.markdown("#### Position & PnL")
 
-                    # Create a DataFrame for positions
-                    positions_data = []
-                    for product in products:
-                        if product in positions:
-                            positions_data.append({
-                                'Product': product,
-                                'Position': positions[product]
-                            })
+            # Get position for the selected product and timestamp
+            if selected_timestamp in positions_df.index and selected_product in positions_df.columns:
+                position = positions_df.loc[selected_timestamp,
+                                            selected_product]
 
-                    positions_df_display = pd.DataFrame(positions_data)
+                # Display position
+                st.markdown("**Current Position**")
+                st.metric("Position", position)
 
-                    # Display positions
-                    st.markdown("**Current Positions**")
-                    st.dataframe(positions_df_display,
-                                 use_container_width=True)
-                else:
-                    st.warning(
-                        "No position data available for this timestamp.")
-
-                # Get PnL for the selected timestamp
-                if selected_timestamp in total_pnl_df.index:
-                    pnl = total_pnl_df.loc[selected_timestamp]
-
-                    # Create a DataFrame for PnL
-                    pnl_data = []
-                    for product in products:
-                        if product in pnl:
-                            pnl_data.append({
-                                'Product': product,
-                                'PnL': pnl[product]
-                            })
-
-                    # Add total PnL
-                    pnl_data.append({
-                        'Product': 'Total',
-                        'PnL': pnl['Total']
-                    })
-
-                    pnl_df_display = pd.DataFrame(pnl_data)
+                # Get PnL for the selected product and timestamp
+                if selected_timestamp in total_pnl_df.index and selected_product in total_pnl_df.columns:
+                    pnl = total_pnl_df.loc[selected_timestamp,
+                                           selected_product]
 
                     # Display PnL
                     st.markdown("**Current PnL**")
-                    st.dataframe(pnl_df_display, use_container_width=True)
-                else:
-                    st.warning("No PnL data available for this timestamp.")
-
-            with tab2:
-                # Display order books for the selected timestamp
-                st.markdown("### Order Books")
-
-                # Show all products by default
-                if selected_timestamp in order_books:
-                    # Create a container for all products
-                    for product in products:
-                        if product in order_books[selected_timestamp]:
-                            st.markdown(
-                                f"**{product} Order Book at timestamp {selected_timestamp}**")
-
-                            product_ob = order_books[selected_timestamp][product]
-                            buy_orders = product_ob.get('buy_orders', {})
-                            sell_orders = product_ob.get('sell_orders', {})
-
-                            # Create a DataFrame for the order book
-                            order_book_data = []
-
-                            # Add sell orders (asks) - sorted by price ascending
-                            for price, quantity in sorted(sell_orders.items()):
-                                order_book_data.append({
-                                    'Price': price,
-                                    'Quantity': abs(quantity),
-                                    'Side': 'Ask'
-                                })
-
-                            # Add buy orders (bids) - sorted by price descending
-                            for price, quantity in sorted(buy_orders.items(), reverse=True):
-                                order_book_data.append({
-                                    'Price': price,
-                                    'Quantity': abs(quantity),
-                                    'Side': 'Bid'
-                                })
-
-                            order_book_df = pd.DataFrame(order_book_data)
-
-                            if not order_book_df.empty:
-                                # Create a combined table with bids and asks
-                                st.markdown("**Order Book**")
-
-                                # Get top 4 bids
-                                bids_df = order_book_df[order_book_df['Side'] == 'Bid'].copy(
-                                )
-                                bids_df = bids_df.sort_values(
-                                    'Price', ascending=False)
-                                bids_df = bids_df[['Price', 'Quantity']]
-                                bids_df.columns = ['Price', 'Size']
-                                bids_df = bids_df.head(4)  # Limit to 4 rows
-
-                                # Get top 4 asks
-                                asks_df = order_book_df[order_book_df['Side'] == 'Ask'].copy(
-                                )
-                                asks_df = asks_df.sort_values(
-                                    'Price', ascending=True)
-                                asks_df = asks_df[['Price', 'Quantity']]
-                                asks_df.columns = ['Price', 'Size']
-                                asks_df = asks_df.head(4)  # Limit to 4 rows
-
-                                # Create a combined table
-                                combined_data = []
-
-                                # Add asks in reverse order (highest to lowest)
-                                for _, row in asks_df.sort_values('Price', ascending=False).iterrows():
-                                    combined_data.append({
-                                        'Price': f"{row['Price']:.2f}",
-                                        'Size': f"{row['Size']:.0f}",
-                                        'Side': 'Ask'
-                                    })
-
-                                # Add bids
-                                for _, row in bids_df.iterrows():
-                                    combined_data.append({
-                                        'Price': f"{row['Price']:.2f}",
-                                        'Size': f"{row['Size']:.0f}",
-                                        'Side': 'Bid'
-                                    })
-
-                                combined_df = pd.DataFrame(combined_data)
-
-                                # Display the combined table
-                                st.dataframe(combined_df, height=300,
-                                             use_container_width=True)
-
-                                # Add the order book visualization
-                                st.markdown("**Order Book Visualization**")
-
-                                # Create two columns for side-by-side display
-                                col1, col2 = st.columns(2)
-
-                                with col1:
-                                    # Display the combined table in the left column
-                                    st.markdown("**Order Book Table**")
-                                    st.dataframe(combined_df, height=400,
-                                                 use_container_width=True)
-
-                                with col2:
-                                    # Create the histogram in the right column
-                                    st.markdown(
-                                        "**Order Book Volume Distribution**")
-                                    fig_hist, ax_hist = plt.subplots(
-                                        figsize=(6, 6))
-
-                                    # Get asks and bids
-                                    asks = order_book_df[order_book_df['Side'] == 'Ask']
-                                    bids = order_book_df[order_book_df['Side'] == 'Bid']
-
-                                    # Create horizontal bar chart for asks (red)
-                                    if not asks.empty:
-                                        ax_hist.barh(asks['Price'], asks['Quantity'],
-                                                     color='red', alpha=0.7, label='Ask')
-
-                                    # Create horizontal bar chart for bids (green)
-                                    if not bids.empty:
-                                        ax_hist.barh(bids['Price'], -bids['Quantity'],
-                                                     color='green', alpha=0.7, label='Bid')
-
-                                    # Add a vertical line at x=0
-                                    ax_hist.axvline(x=0, color='black',
-                                                    linestyle='-', linewidth=0.5)
-
-                                    # Add mid price line
-                                    if not asks.empty and not bids.empty:
-                                        best_ask = min(asks['Price'])
-                                        best_bid = max(bids['Price'])
-                                        mid_price = (best_ask + best_bid) / 2
-                                        ax_hist.axhline(y=mid_price, color='blue', linestyle='--',
-                                                        alpha=0.7, label=f'Mid Price: {mid_price:.2f}')
-
-                                    ax_hist.set_xlabel("Volume")
-                                    ax_hist.set_ylabel("Price")
-                                    ax_hist.legend()
-                                    ax_hist.grid(True, axis='x')
-                                    ax_hist.set_title(
-                                        "Order Book Volume Distribution")
-                                    st.pyplot(
-                                        fig_hist, use_container_width=True)
-                            else:
-                                st.warning(
-                                    f"No order book data available for {product} at this timestamp.")
+                    st.metric("PnL", f"{pnl:.2f}")
                 else:
                     st.warning(
-                        "No order book data available for this timestamp.")
+                        "No PnL data available for this product at this timestamp.")
+            else:
+                st.warning(
+                    "No position data available for this product at this timestamp.")
 
-            with tab3:
-                # Display own trades for the selected timestamp
-                st.markdown("### Own Trades")
+            # Display order book for the selected product and timestamp
+            st.markdown("#### Order Book")
 
-                if selected_timestamp in filled_orders:
-                    filled_orders_data = filled_orders[selected_timestamp]
+            if selected_timestamp in order_books and selected_product in order_books[selected_timestamp]:
+                product_ob = order_books[selected_timestamp][selected_product]
+                buy_orders = product_ob.get('buy_orders', {})
+                sell_orders = product_ob.get('sell_orders', {})
 
-                    if filled_orders_data:
-                        # Create a DataFrame for filled orders
-                        filled_orders_list = []
-                        for product, orders in filled_orders_data.items():
-                            for order in orders:
-                                filled_orders_list.append({
-                                    'Product': product,
-                                    'Side': 'BUY' if str(order.get('buyer', '')).upper() in ['YOU', 'SUBMISSION'] else 'SELL' if str(order.get('seller', '')).upper() in ['YOU', 'SUBMISSION'] else 'N/A',
-                                    'Time': order.get('timestamp', 'N/A'),
-                                    'Price': order.get('price', 'N/A'),
-                                    'Quantity': order.get('quantity', 'N/A'),
-                                })
+                # Create a DataFrame for the order book
+                order_book_data = []
 
-                        filled_orders_df = pd.DataFrame(filled_orders_list)
+                # Add sell orders (asks) - sorted by price ascending
+                for price, quantity in sorted(sell_orders.items()):
+                    order_book_data.append({
+                        'Price': price,
+                        'Quantity': abs(quantity),
+                        'Side': 'Ask'
+                    })
 
-                        if not filled_orders_df.empty:
-                            # Sort by time if available
-                            if 'Time' in filled_orders_df.columns:
-                                filled_orders_df = filled_orders_df.sort_values(
-                                    'Time', ascending=False)
+                # Add buy orders (bids) - sorted by price descending
+                for price, quantity in sorted(buy_orders.items(), reverse=True):
+                    order_book_data.append({
+                        'Price': price,
+                        'Quantity': abs(quantity),
+                        'Side': 'Bid'
+                    })
 
-                            # Display the filled orders
-                            st.dataframe(filled_orders_df,
-                                         use_container_width=True)
+                order_book_df = pd.DataFrame(order_book_data)
 
-                            # Create a summary of filled orders
-                            st.markdown("**Summary**")
-                            summary_data = []
+                if not order_book_df.empty:
+                    # Create a combined table with bids and asks
 
-                            for product in products:
-                                product_orders = filled_orders_df[filled_orders_df['Product'] == product]
-                                if not product_orders.empty:
-                                    buy_orders = product_orders[product_orders['Side'] == 'BUY']
-                                    sell_orders = product_orders[product_orders['Side'] == 'SELL']
+                    # Get top 4 bids
+                    bids_df = order_book_df[order_book_df['Side'] == 'Bid'].copy(
+                    )
+                    bids_df = bids_df.sort_values('Price', ascending=False)
+                    bids_df = bids_df[['Price', 'Quantity']]
+                    bids_df.columns = ['Price', 'Size']
+                    bids_df = bids_df.head(4)  # Limit to 4 rows
 
-                                    buy_quantity = buy_orders['Quantity'].sum(
-                                    ) if not buy_orders.empty else 0
-                                    sell_quantity = sell_orders['Quantity'].sum(
-                                    ) if not sell_orders.empty else 0
+                    # Get top 4 asks
+                    asks_df = order_book_df[order_book_df['Side'] == 'Ask'].copy(
+                    )
+                    asks_df = asks_df.sort_values('Price', ascending=True)
+                    asks_df = asks_df[['Price', 'Quantity']]
+                    asks_df.columns = ['Price', 'Size']
+                    asks_df = asks_df.head(4)  # Limit to 4 rows
 
-                                    summary_data.append({
-                                        'Product': product,
-                                        'Buy Quantity': buy_quantity,
-                                        'Sell Quantity': sell_quantity,
-                                        'Net Quantity': buy_quantity - sell_quantity
-                                    })
+                    # Create a combined table
+                    combined_data = []
 
-                            summary_df = pd.DataFrame(summary_data)
-                            st.dataframe(summary_df, use_container_width=True)
-                        else:
-                            st.info("No filled orders at this timestamp.")
-                    else:
-                        st.info("No filled orders at this timestamp.")
+                    # Add asks in reverse order (highest to lowest)
+                    for _, row in asks_df.sort_values('Price', ascending=False).iterrows():
+                        combined_data.append({
+                            'Price': f"{row['Price']:.2f}",
+                            'Size': f"{row['Size']:.0f}",
+                            'Side': 'Ask'
+                        })
+
+                    # Add bids
+                    for _, row in bids_df.iterrows():
+                        combined_data.append({
+                            'Price': f"{row['Price']:.2f}",
+                            'Size': f"{row['Size']:.0f}",
+                            'Side': 'Bid'
+                        })
+
+                    combined_df = pd.DataFrame(combined_data)
+
+                    # Create two columns for side-by-side display
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        # Display the combined table in the left column
+                        st.markdown("**Order Book Table**")
+                        st.dataframe(combined_df, height=400,
+                                     use_container_width=True)
+
+                    with col2:
+                        # Create the histogram in the right column
+                        st.markdown("**Order Book Visualization**")
+                        fig_hist, ax_hist = plt.subplots(figsize=(6, 6))
+
+                        # Get asks and bids
+                        asks = order_book_df[order_book_df['Side'] == 'Ask']
+                        bids = order_book_df[order_book_df['Side'] == 'Bid']
+
+                        # Create horizontal bar chart for asks (red)
+                        if not asks.empty:
+                            ax_hist.barh(asks['Price'], asks['Quantity'],
+                                         color='red', alpha=0.7, label='Ask')
+
+                        # Create horizontal bar chart for bids (green)
+                        if not bids.empty:
+                            ax_hist.barh(bids['Price'], -bids['Quantity'],
+                                         color='green', alpha=0.7, label='Bid')
+
+                        # Add a vertical line at x=0
+                        ax_hist.axvline(x=0, color='black',
+                                        linestyle='-', linewidth=0.5)
+
+                        # Add mid price line
+                        if not asks.empty and not bids.empty:
+                            best_ask = min(asks['Price'])
+                            best_bid = max(bids['Price'])
+                            mid_price = (best_ask + best_bid) / 2
+                            ax_hist.axhline(y=mid_price, color='blue', linestyle='--',
+                                            alpha=0.7, label=f'Mid Price: {mid_price:.2f}')
+
+                        ax_hist.set_xlabel("Volume")
+                        ax_hist.set_ylabel("Price")
+                        ax_hist.legend()
+                        ax_hist.grid(True, axis='x')
+                        ax_hist.set_title("Order Book Volume Distribution")
+                        st.pyplot(fig_hist, use_container_width=True)
                 else:
-                    st.info("No filled orders data available for this timestamp.")
+                    st.warning(
+                        f"No order book data available for {selected_product} at this timestamp.")
+            else:
+                st.warning(
+                    f"No order book data available for {selected_product} at this timestamp.")
 
-            with tab4:
-                # Display market trades for the selected timestamp
-                st.markdown("### Market Trades")
+            # Display own trades for the selected product and timestamp
+            st.markdown("#### Own Trades")
 
-                if selected_timestamp in market_trades:
-                    market_trades_data = market_trades[selected_timestamp]
+            if selected_timestamp in filled_orders:
+                filled_orders_data = filled_orders[selected_timestamp]
 
-                    if market_trades_data:
-                        # Create a DataFrame for market trades
-                        market_trades_list = []
-                        for product, trades in market_trades_data.items():
-                            for trade in trades:
-                                market_trades_list.append({
-                                    'Product': product,
-                                    'Time': trade.get('timestamp', 'N/A'),
-                                    'Quantity': trade.get('quantity', 'N/A'),
-                                    'Price': trade.get('price', 'N/A'),
-                                })
+                if filled_orders_data and selected_product in filled_orders_data:
+                    # Create a DataFrame for filled orders
+                    filled_orders_list = []
+                    for order in filled_orders_data[selected_product]:
+                        filled_orders_list.append({
+                            'Side': 'BUY' if str(order.get('buyer', '')).upper() in ['YOU', 'SUBMISSION'] else 'SELL' if str(order.get('seller', '')).upper() in ['YOU', 'SUBMISSION'] else 'N/A',
+                            'Time': order.get('timestamp', 'N/A'),
+                            'Price': order.get('price', 'N/A'),
+                            'Quantity': order.get('quantity', 'N/A'),
+                        })
 
-                        market_trades_df = pd.DataFrame(market_trades_list)
+                    filled_orders_df = pd.DataFrame(filled_orders_list)
 
-                        if not market_trades_df.empty:
-                            # Sort by time if available
-                            if 'Time' in market_trades_df.columns:
-                                market_trades_df = market_trades_df.sort_values(
-                                    'Time', ascending=False)
+                    if not filled_orders_df.empty:
+                        # Sort by time if available
+                        if 'Time' in filled_orders_df.columns:
+                            filled_orders_df = filled_orders_df.sort_values(
+                                'Time', ascending=False)
 
-                            # Display the market trades
-                            st.dataframe(market_trades_df,
-                                         use_container_width=True)
+                        # Display the filled orders
+                        st.dataframe(filled_orders_df,
+                                     use_container_width=True)
 
-                            # Create a summary of market trades
-                            st.markdown("**Summary**")
-                            summary_data = []
+                        # Create a summary of filled orders
+                        st.markdown("**Summary**")
 
-                            for product in products:
-                                product_trades = market_trades_df[market_trades_df['Product'] == product]
-                                if not product_trades.empty:
-                                    total_quantity = product_trades['Quantity'].sum(
-                                    )
-                                    avg_price = product_trades['Price'].mean()
+                        buy_orders = filled_orders_df[filled_orders_df['Side'] == 'BUY']
+                        sell_orders = filled_orders_df[filled_orders_df['Side'] == 'SELL']
 
-                                    summary_data.append({
-                                        'Product': product,
-                                        'Total Quantity': total_quantity,
-                                        'Average Price': avg_price,
-                                        'Number of Trades': len(product_trades)
-                                    })
+                        buy_quantity = buy_orders['Quantity'].sum(
+                        ) if not buy_orders.empty else 0
+                        sell_quantity = sell_orders['Quantity'].sum(
+                        ) if not sell_orders.empty else 0
 
-                            summary_df = pd.DataFrame(summary_data)
-                            st.dataframe(summary_df, use_container_width=True)
-                        else:
-                            st.info("No market trades at this timestamp.")
+                        col1, col2, col3 = st.columns(3)
+                        with col1:
+                            st.metric("Buy Quantity", buy_quantity)
+                        with col2:
+                            st.metric("Sell Quantity", sell_quantity)
+                        with col3:
+                            st.metric("Net Quantity",
+                                      buy_quantity - sell_quantity)
                     else:
-                        st.info("No market trades at this timestamp.")
+                        st.info(
+                            f"No filled orders for {selected_product} at this timestamp.")
                 else:
-                    st.info("No market trades data available for this timestamp.")
+                    st.info(
+                        f"No filled orders for {selected_product} at this timestamp.")
+            else:
+                st.info(
+                    f"No filled orders data available for {selected_product} at this timestamp.")
+
+            # Display market trades for the selected product and timestamp
+            st.markdown("#### Market Trades")
+
+            if selected_timestamp in market_trades:
+                market_trades_data = market_trades[selected_timestamp]
+
+                if market_trades_data and selected_product in market_trades_data:
+                    # Create a DataFrame for market trades
+                    market_trades_list = []
+                    for trade in market_trades_data[selected_product]:
+                        market_trades_list.append({
+                            'Time': trade.get('timestamp', 'N/A'),
+                            'Quantity': trade.get('quantity', 'N/A'),
+                            'Price': trade.get('price', 'N/A'),
+                            'Buyer': trade.get('buyer', 'N/A'),
+                            'Seller': trade.get('seller', 'N/A'),
+                        })
+
+                    market_trades_df = pd.DataFrame(market_trades_list)
+
+                    if not market_trades_df.empty:
+                        # Sort by time if available
+                        if 'Time' in market_trades_df.columns:
+                            market_trades_df = market_trades_df.sort_values(
+                                'Time', ascending=False)
+
+                        # Display the market trades
+                        st.dataframe(market_trades_df,
+                                     use_container_width=True)
+
+                        # Create a summary of market trades
+                        st.markdown("**Summary**")
+
+                        total_quantity = market_trades_df['Quantity'].sum()
+                        avg_price = market_trades_df['Price'].mean()
+                        num_trades = len(market_trades_df)
+
+                        col1, col2, col3 = st.columns(3)
+                        with col1:
+                            st.metric("Total Quantity", total_quantity)
+                        with col2:
+                            st.metric("Average Price", f"{avg_price:.2f}")
+                        with col3:
+                            st.metric("Number of Trades", num_trades)
+                    else:
+                        st.info(
+                            f"No market trades for {selected_product} at this timestamp.")
+                else:
+                    st.info(
+                        f"No market trades for {selected_product} at this timestamp.")
+            else:
+                st.info(
+                    f"No market trades data available for {selected_product} at this timestamp.")
 
 
 if __name__ == "__main__":

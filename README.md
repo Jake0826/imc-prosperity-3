@@ -38,4 +38,4 @@ make sure to pip install requirements then run (if you get an issue with dependc
 
 ## Known Issues / TODOs
 
-TODO: speed up the lag in the visulizer when checking specific timestamps. also make sure i am handling when i take market trades correctly in backtesters. i think i have to change this method so it still shows the original trades. (before i interacted with them, opposed to whats remaining)
+TODO: speed up the lag in the visulizer when checking specific timestamps. 

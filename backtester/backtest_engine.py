@@ -95,73 +95,74 @@ class BacktestEngine:
         Returns:
             Tuple[Dict[str, float], Dict[str, int]]: Final PnL and positions
         """
+        # Step 1: Load market data
         prices_df, trades_df = self.initialize_data()
 
-        # Initialize for tracking trades
-        own_trades = {}
+        # Step 2: Initialize tracking variables
+        own_trades = {}  # Trades executed by our strategy
+        # All market trades (from trades csv file)
         market_trades = {}
 
-        # Get unique timestamps to iterate through
+        # Step 3: Get timestamps to process
         unique_timestamps = prices_df['timestamp'].unique()
         timestamps_to_process = range(
             min(unique_timestamps), max(unique_timestamps) + 1, 100)
 
+        # Step 4: Process each timestamp
         for timestamp in timestamps_to_process:
-            # Get market data for this timestamp
+            logger.info(f"\n===== Processing Timestamp: {timestamp} =====")
+
+            # Step 4a: Get current market state
             order_book = OrderBookUtils.get_order_book(prices_df, timestamp)
-            raw_market_trades = OrderBookUtils.get_market_trades(
+            market_trades = OrderBookUtils.get_market_trades(
                 trades_df, self.config.tickers, timestamp, self.config.submission_id
             )
+            market_trades_copy = copy.deepcopy(market_trades)
 
-            # Create trading state
+            # Step 4b: Create trading state for the trader
             state = TradingState(
                 traderData="",
                 order_depths=order_book,
                 own_trades=own_trades,
-                market_trades=market_trades,
+                market_trades=market_trades_copy,  # Pass all market trades to the trader
                 listings=self.listings,
                 observations=Observation({}, {}),
                 timestamp=timestamp,
                 position=self.positions
             )
 
-            # Run trader's strategy
+            # Step 4c: Run trader's strategy to get orders
             orders, conversions, traderData = self.trader.run(state)
 
-            # Process all orders in a single call
+            # Step 4d: Process orders and match against order book and market trades
             filled_orders, unfilled_orders, cash_flow, self.positions = (
                 self.order_matcher.match_orders(
                     orders=orders,
                     order_book=order_book,
-                    market_trades_dict=raw_market_trades,
+                    market_trades_dict=market_trades_copy,
                     current_positions=self.positions,
                     position_limits=self.config.position_limits,
                     timestamp=timestamp,
                 )
             )
 
-            # Update PnL
+            # Step 4e: Update PnL based on cash flow from trades
             self.pnl = PnLCalculator.update_pnl(self.pnl, cash_flow)
 
-            # Save trades for next iteration
+            # Step 4f: Update own trades for next iteration
             own_trades = filled_orders
 
-            # Filter out raw market trades that we participated in
-            market_trades = OrderBookUtils.filter_market_trades(
-                raw_market_trades, own_trades)
-
-            # Log all results for this timestamp
+            # Step 4g: Log results for this timestamp
             self._log_timestamp_results(
-                timestamp,
-                own_trades,
-                market_trades,
-                order_book,
-                raw_market_trades,
-                orders,
-                filled_orders
+                timestamp=timestamp,
+                own_trades=own_trades,
+                order_book=order_book,
+                raw_market_trades=market_trades,  # Log all market trades
+                orders=orders,
+                filled_orders=filled_orders
             )
 
-        # Liquidate positions and recalculate PnL
+        # Step 5: Calculate final PnL after liquidating positions
         final_pnl, final_positions = PnLCalculator.calculate_final_pnl(
             self.pnl, self.positions, prices_df
         )
@@ -174,7 +175,6 @@ class BacktestEngine:
         self,
         timestamp: int,
         own_trades: Dict[str, List[Trade]],
-        market_trades: Dict[str, List[Trade]],
         order_book: Dict[str, OrderDepth],
         raw_market_trades: Dict[str, List[Trade]],
         orders: Dict[str, List[Order]],
@@ -186,15 +186,12 @@ class BacktestEngine:
         Args:
             timestamp (int): Current simulation timestamp
             own_trades (Dict[str, List[Trade]]): Trades executed by our strategy
-            market_trades (Dict[str, List[Trade]]): All market trades
             order_book (Dict[str, OrderDepth]): Current order book state
-            raw_market_trades (Dict[str, List[Trade]]): Unfiltered market trades
+            raw_market_trades (Dict[str, List[Trade]]): All market trades (including those we participated in)
             orders (Dict[str, List[Order]]): Orders submitted by our strategy
             filled_orders (Dict[str, List[Trade]]): Orders that were filled
         """
-        logger.info(f"\n===== Timestamp: {timestamp} =====")
-
-        # Log order book
+        # Step 1: Log order book state
         detailed_order_book = {}
         for symbol, depth in order_book.items():
             detailed_order_book[symbol] = {
@@ -203,7 +200,7 @@ class BacktestEngine:
             }
         logger.info(f"OrderBook: {detailed_order_book}")
 
-        # Log raw market trades
+        # Step 2: Log all market trades (including those we participated in)
         detailed_market_trades = {}
         for symbol, trades_list in raw_market_trades.items():
             detailed_market_trades[symbol] = [
@@ -217,7 +214,7 @@ class BacktestEngine:
             ]
         logger.info(f"Market Trades: {detailed_market_trades}")
 
-        # Log submitted orders
+        # Step 3: Log orders submitted by our strategy
         detailed_orders = {}
         for symbol, orders_list in orders.items():
             detailed_orders[symbol] = [
@@ -229,7 +226,7 @@ class BacktestEngine:
             ]
         logger.info(f"Submitted Orders: {detailed_orders}")
 
-        # Log filled orders
+        # Step 4: Log orders that were filled
         detailed_filled_orders = {}
         for symbol, trades_list in filled_orders.items():
             detailed_filled_orders[symbol] = [
@@ -243,11 +240,11 @@ class BacktestEngine:
             ]
         logger.info(f"Filled Orders: {detailed_filled_orders}")
 
-        # Log current positions and PnL
+        # Step 5: Log current positions and PnL
         logger.info(f"Current Positions: {self.positions}")
         logger.info(f"Current PnL: {self.pnl}")
 
-        # Log own trades in a readable format
+        # Step 6: Log a summary of our trades in a readable format
         logger.info("Trade Summary:")
         for symbol, trades in own_trades.items():
             if trades:
