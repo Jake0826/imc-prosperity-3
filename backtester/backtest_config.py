@@ -40,15 +40,15 @@ class BacktestConfig:
 
 
         self.file_paths = {
-            'prices': "data/imc_prosperity_3/round0/prices_round_0_day_-2.csv",
-            'trades': "data/imc_prosperity_3/round0/trades_round_0_day_-2.csv"
+            'prices': "data/imc_prosperity_3/round-1-island-data-bottle/prices_round_1_day_-2.csv",
+            'trades': "data/imc_prosperity_3/round-1-island-data-bottle/trades_round_1_day_-2.csv"
         }
 
         self.trader_import = "from algorithmic_trading.tutorial.Trader import Trader"
 
 
-        self.position_limits = {'RAINFOREST_RESIN': 50, 'KELP': 50}
+        self.position_limits = {'SQUID_INK': 50, 'RAINFOREST_RESIN': 50, 'KELP': 50}
         self.submission_id = "YOU"
 
-        self.tickers = ['RAINFOREST_RESIN', 'KELP']
+        self.tickers = ['SQUID_INK', 'RAINFOREST_RESIN', 'KELP']
         self.initial_positions = {symbol: 0 for symbol in self.tickers}
