@@ -40,8 +40,8 @@ class BacktestConfig:
 
 
         self.file_paths = {
-            'prices': "data/imc_prosperity_3/round-1-island-data-bottle/prices_round_1_day_-2.csv",
-            'trades': "data/imc_prosperity_3/round-1-island-data-bottle/trades_round_1_day_-2.csv"
+            'prices': "data/imc_prosperity_3/round-1-island-data-bottle/prices_round_1_day_-1.csv",
+            'trades': "data/imc_prosperity_3/round-1-island-data-bottle/trades_round_1_day_-1.csv"
         }
 
         self.trader_import = "from algorithmic_trading.round1.trader1 import Trader"

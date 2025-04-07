@@ -5,19 +5,48 @@ import json
 
 class Product:
     """Product definitions with their trading parameters"""
+    # TODO grid search or something
     RAINFOREST_RESIN = {
         'name': "RAINFOREST_RESIN",
         'pos_limit': 50,
         'fair_value': 10000,
-        'edge': 2
+        'base_edge': 2,           # Standard edge for normal position ranges
+        'extreme_edge': 4,        # Edge required when moving toward position limit
+        'zero_edge': 0,           # Edge required when moving toward zero position
+        # Fraction of position limit that triggers edge changes (0.5 = half)
+        'position_threshold': 0.5,
+        'max_order_size': 15,     # Maximum size for individual orders
+        # Fraction of position limit that triggers position reduction
+        'position_reduction_threshold': 0.5
     }
+
+    SQUID_INK = {
+        'name': "SQUID_INK",
+        'pos_limit': 50,
+        'fair_value': None,       # Will be calculated dynamically
+        'base_edge': 1,           # Standard edge for normal position ranges
+        'extreme_edge': 4,        # Edge required when moving toward position limit
+        'zero_edge': 0,           # Edge required when moving toward zero position
+        # Fraction of position limit that triggers edge changes (0.5 = half)
+        'position_threshold': 0.5,
+        'max_order_size': 15,     # Maximum size for individual orders
+        # Fraction of position limit that triggers position reduction
+        'position_reduction_threshold': 0.5,
+        'min_quantity_for_vwap': 10  # Minimum quantity to consider for VWAP calculation
+    }
+
     # Add more products here as needed
     # Example:
     # AMBER = {
     #     'name': "AMBER",
     #     'pos_limit': 100,
     #     'fair_value': 5000,
-    #     'edge': 1
+    #     'base_edge': 1,
+    #     'extreme_edge': 3,
+    #     'zero_edge': 0,
+    #     'position_threshold': 0.5,
+    #     'max_order_size': 5,
+    #     'position_reduction_threshold': 0.8
     # }
 
 
@@ -26,9 +55,11 @@ class Trader:
 
     def __init__(self):
         """Initialize the trader with default settings"""
-        self.products = [Product.RAINFOREST_RESIN]  # List of products to trade
+        self.products = [Product.RAINFOREST_RESIN,
+                         Product.SQUID_INK]  # List of products to trade
         self.trader_data = {}  # Store trader state between iterations
-
+        # Initialize historical midprices for SQUID_INK
+        self.squid_ink_midprices = []
 
     def get_product_config(self, product_name: str) -> Dict:
         """Get the configuration for a specific product"""
@@ -61,6 +92,7 @@ class Trader:
         orders = []
         fair_value = product_config['fair_value']
         position_limit = product_config['pos_limit']
+        position_reduction_threshold = product_config['position_reduction_threshold']
 
         # Buy when price < fair value
         if len(order_depth.sell_orders) > 0:
@@ -97,7 +129,8 @@ class Trader:
                         current_position -= max_sell
 
         # Consider zero-EV trades when near position limits to move toward neutral
-        if abs(current_position) > position_limit * 0.8:  # If position is > 80% of limit
+        # If position is > threshold of limit
+        if abs(current_position) > position_limit * position_reduction_threshold:
             # If we're long, look for opportunities to sell at fair value
             if current_position > 0 and len(order_depth.buy_orders) > 0:
                 for price, quantity in order_depth.buy_orders.items():
@@ -139,8 +172,15 @@ class Trader:
         """
         orders = []
         fair_value = product_config['fair_value']
-        edge = product_config['edge']
+        base_edge = product_config['base_edge']
+        extreme_edge = product_config['extreme_edge']
+        zero_edge = product_config['zero_edge']
         position_limit = product_config['pos_limit']
+        position_threshold = product_config['position_threshold']
+        max_order_size = product_config['max_order_size']
+
+        # Calculate position thresholds
+        threshold_limit = position_limit * position_threshold
 
         # Calculate how much we can buy/sell based on current position
         max_buy_size = position_limit - current_position
@@ -148,19 +188,119 @@ class Trader:
 
         # Place bid at fair value - edge
         if max_buy_size > 0:
-            bid_price = fair_value - edge
-            bid_size = min(max_buy_size, 10)  # Limit order size to 10 units
-            print(f"PLACE BID {bid_size}x {product_name} at {bid_price}")
+            # Determine appropriate edge for buy orders
+            if abs(current_position) <= threshold_limit:
+                # Within threshold range: use standard edge
+                bid_edge = base_edge
+            else:
+                # Beyond threshold
+                if current_position > 0:
+                    # Long position: buying would move closer to extreme
+                    bid_edge = extreme_edge
+                else:
+                    # Short position: buying would move closer to zero
+                    bid_edge = zero_edge
+
+            bid_price = fair_value - bid_edge
+            bid_size = min(max_buy_size, max_order_size)  # Limit order size
+            print(
+                f"PLACE BID {bid_size}x {product_name} at {bid_price} (edge: {bid_edge})")
             orders.append(Order(product_name, bid_price, bid_size))
 
         # Place ask at fair value + edge
         if max_sell_size > 0:
-            ask_price = fair_value + edge
-            ask_size = min(max_sell_size, 10)  # Limit order size to 10 units
-            print(f"PLACE ASK {ask_size}x {product_name} at {ask_price}")
+            # Determine appropriate edge for sell orders
+            if abs(current_position) <= threshold_limit:
+                # Within threshold range: use standard edge
+                ask_edge = base_edge
+            else:
+                # Beyond threshold
+                if current_position < 0:
+                    # Short position: selling would move closer to extreme
+                    ask_edge = extreme_edge
+                else:
+                    # Long position: selling would move closer to zero
+                    ask_edge = zero_edge
+
+            ask_price = fair_value + ask_edge
+            ask_size = min(max_sell_size, max_order_size)  # Limit order size
+            print(
+                f"PLACE ASK {ask_size}x {product_name} at {ask_price} (edge: {ask_edge})")
             orders.append(Order(product_name, ask_price, -ask_size))
 
         return orders
+
+    def calculate_squid_ink_fair_value(self, state: TradingState) -> int:
+        """
+        Calculate the fair value for SQUID_INK based on weighted average of current midprice
+        and past 2 midprices using optimal weights.
+
+        Args:
+            state: Current trading state
+
+        Returns:
+            int: Calculated fair value
+        """
+        product_name = "SQUID_INK"
+        order_depth = state.order_depths.get(product_name)
+
+        # Find best bid
+        best_bid = None
+        for price, quantity in order_depth.buy_orders.items():
+            price = int(price)
+            if best_bid is None or price > best_bid:
+                best_bid = price
+
+        # Find best ask
+        best_ask = None
+        for price, quantity in order_depth.sell_orders.items():
+            price = int(price)
+            if best_ask is None or price < best_ask:
+                best_ask = price
+
+        # Calculate current midprice if both bid and ask are available
+        current_midprice = None
+        if best_bid is not None and best_ask is not None:
+            current_midprice = (best_bid + best_ask) / 2
+            print(
+                f"SQUID_INK Current Midprice: {current_midprice:.2f} (bid: {best_bid}, ask: {best_ask})")
+
+
+
+        # Add current midprice to history
+        self.squid_ink_midprices.append(current_midprice)
+
+        # Keep only the last 3 midprices
+        if len(self.squid_ink_midprices) > 3:
+            self.squid_ink_midprices = self.squid_ink_midprices[-3:]
+
+        # Optimal weights from linear regression
+        weights = [4.52182200e-18, 7.78948472e-02, 9.22105153e-01]
+
+        # Calculate fair value using weighted average
+        if len(self.squid_ink_midprices) >= 3:
+            # Use all three weights with the three most recent midprices
+            fair_value = (weights[0] * self.squid_ink_midprices[-3] +
+                          weights[1] * self.squid_ink_midprices[-2] +
+                          weights[2] * self.squid_ink_midprices[-1])
+            print(
+                f"SQUID_INK Fair Value (weighted avg of 3 midprices): {fair_value:.2f}")
+        elif len(self.squid_ink_midprices) == 2:
+            # Use the last two weights with the two most recent midprices
+            fair_value = (weights[1] * self.squid_ink_midprices[-2] +
+                          weights[2] * self.squid_ink_midprices[-1])
+            # Normalize weights
+            weight_sum = weights[1] + weights[2]
+            fair_value = fair_value / weight_sum
+            print(
+                f"SQUID_INK Fair Value (weighted avg of 2 midprices): {fair_value:.2f}")
+        else:
+            # If we only have one midprice, use it directly
+            fair_value = self.squid_ink_midprices[-1]
+            print(
+                f"SQUID_INK Fair Value (using current midprice): {fair_value:.2f}")
+
+        return int(fair_value)
 
     def run(self, state: TradingState):
         """
@@ -180,24 +320,32 @@ class Trader:
         # Process each product
         for product_config in self.products:
             product_name = product_config['name']
-            if product_name == 'RAINFOREST_RESIN':
 
-                # Step 1: Market Taking
-                market_take_orders, current_position = self.market_take(
-                    state, product_name, product_config)
+            # For SQUID_INK, calculate fair value dynamically
+            if product_name == 'SQUID_INK':
+                # Create a copy of the product config to avoid modifying the original
+                product_config = product_config.copy()
+                # Calculate fair value based on current market conditions
+                product_config['fair_value'] = self.calculate_squid_ink_fair_value(
+                    state)
+                print(
+                    f"Using fair value for SQUID_INK: {product_config['fair_value']}")
 
-                # Step 2: Market Making
-                market_make_orders = self.market_make(
-                    product_name, product_config, current_position)
+            # Step 1: Market Taking
+            market_take_orders, current_position = self.market_take(
+                state, product_name, product_config)
 
-                # Combine all orders
-                all_orders = market_take_orders + market_make_orders
+            # Step 2: Market Making
+            market_make_orders = self.market_make(
+                product_name, product_config, current_position)
 
-                # Store in result
-                result[product_name] = all_orders
+            # Combine all orders
+            all_orders = market_take_orders + market_make_orders
 
-                #self.trader_data['position'][product_name] = current_position
+            # Store in result
+            result[product_name] = all_orders
 
+            # self.trader_data['position'][product_name] = current_position
 
         conversions = 0
         trader_data = "NONE"
