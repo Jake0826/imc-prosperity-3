@@ -5,13 +5,12 @@ import json
 
 class Product:
     """Product definitions with their trading parameters"""
-    # TODO grid search or something
     RAINFOREST_RESIN = {
         'name': "RAINFOREST_RESIN",
         'pos_limit': 50,
         'fair_value': 10000,
         'base_edge': 2,           # Standard edge for normal position ranges
-        'extreme_edge': 4,        # Edge required when moving toward position limit
+        'extreme_edge': 3,        # Edge required when moving toward position limit
         'zero_edge': 0,           # Edge required when moving toward zero position
         # Fraction of position limit that triggers edge changes (0.5 = half)
         'position_threshold': 0.5,
@@ -20,8 +19,8 @@ class Product:
         'position_reduction_threshold': 0.5
     }
 
-    SQUID_INK = {
-        'name': "SQUID_INK",
+    KELP = {
+        'name': "KELP",
         'pos_limit': 50,
         'fair_value': None,       # Will be calculated dynamically
         'base_edge': 1,           # Standard edge for normal position ranges
@@ -29,7 +28,7 @@ class Product:
         'zero_edge': 0,           # Edge required when moving toward zero position
         # Fraction of position limit that triggers edge changes (0.5 = half)
         'position_threshold': 0.5,
-        'max_order_size': 15,     # Maximum size for individual orders
+        'max_order_size': 25,     # Maximum size for individual orders
         # Fraction of position limit that triggers position reduction
         'position_reduction_threshold': 0.5,
         'min_quantity_for_vwap': 10  # Minimum quantity to consider for VWAP calculation
@@ -56,10 +55,10 @@ class Trader:
     def __init__(self):
         """Initialize the trader with default settings"""
         self.products = [Product.RAINFOREST_RESIN,
-                         Product.SQUID_INK]  # List of products to trade
+                         Product.KELP]  # List of products to trade
         self.trader_data = {}  # Store trader state between iterations
-        # Initialize historical midprices for SQUID_INK
-        self.squid_ink_midprices = []
+        # Initialize historical midprices for KELP
+        self.kelp_midprices = []
 
     def get_product_config(self, product_name: str) -> Dict:
         """Get the configuration for a specific product"""
@@ -230,10 +229,10 @@ class Trader:
 
         return orders
 
-    def calculate_squid_ink_fair_value(self, state: TradingState) -> int:
+    def calculate_kelp_fair_value(self, state: TradingState) -> int:
         """
-        Calculate the fair value for SQUID_INK based on weighted average of current midprice
-        and past 2 midprices using optimal weights.
+        Calculate the fair value for KELP based on a 5-day Exponential Moving Average (EMA)
+        of midprices, including the most recent price.
 
         Args:
             state: Current trading state
@@ -241,8 +240,9 @@ class Trader:
         Returns:
             int: Calculated fair value
         """
-        product_name = "SQUID_INK"
+        product_name = "KELP"
         order_depth = state.order_depths.get(product_name)
+
 
         # Find best bid
         best_bid = None
@@ -261,44 +261,78 @@ class Trader:
         # Calculate current midprice if both bid and ask are available
         current_midprice = None
         if best_bid is not None and best_ask is not None:
+            # Use normal midprice (average of best bid and ask)
             current_midprice = (best_bid + best_ask) / 2
             print(
-                f"SQUID_INK Current Midprice: {current_midprice:.2f} (bid: {best_bid}, ask: {best_ask})")
+                f"KELP Current Midprice: {current_midprice:.2f} (bid: {best_bid}, ask: {best_ask})")
+
+            # VWAP calculation commented out for now
+            # min_quantity = Product.KELP['min_quantity_for_vwap']
+            #
+            # # Find best bid with quantity > min_quantity
+            # best_bid_vwap = None
+            # best_bid_quantity = 0
+            # for price, quantity in order_depth.buy_orders.items():
+            #     price = int(price)
+            #     quantity = int(quantity)
+            #     if quantity >= min_quantity and (best_bid_vwap is None or price > best_bid_vwap):
+            #         best_bid_vwap = price
+            #         best_bid_quantity = quantity
+            #
+            # # Find best ask with quantity > min_quantity
+            # best_ask_vwap = None
+            # best_ask_quantity = 0
+            # for price, quantity in order_depth.sell_orders.items():
+            #     price = int(price)
+            #     quantity = int(quantity)
+            #     if quantity >= min_quantity and (best_ask_vwap is None or price < best_ask_vwap):
+            #         best_ask_vwap = price
+            #         best_ask_quantity = quantity
+            #
+            # # Calculate VWAP if both bid and ask meet the quantity threshold
+            # if best_bid_vwap is not None and best_ask_vwap is not None:
+            #     total_quantity = best_bid_quantity + best_ask_quantity
+            #     vwap = (best_bid_vwap * best_bid_quantity + best_ask_vwap * best_ask_quantity) / total_quantity
+            #     print(f"KELP VWAP: {vwap:.2f} (bid: {best_bid_vwap}, ask: {best_ask_vwap})")
+            #     current_midprice = vwap
 
 
 
         # Add current midprice to history
-        self.squid_ink_midprices.append(current_midprice)
+        self.kelp_midprices.append(current_midprice)
 
-        # Keep only the last 3 midprices
-        if len(self.squid_ink_midprices) > 3:
-            self.squid_ink_midprices = self.squid_ink_midprices[-3:]
+        # Keep only the last 10 midprices (more than needed for 5-day EMA)
+        if len(self.kelp_midprices) > 10:
+            self.kelp_midprices = self.kelp_midprices[-10:]
 
-        # Optimal weights from linear regression
-        weights = [4.52182200e-18, 7.78948472e-02, 9.22105153e-01]
+        # Calculate 5-day EMA of midprices (including the most recent)
+        # EMA = Price * K + EMA(y) * (1 - K)
+        # where K = 2/(n+1) and n is the number of periods (5 days)
+        n = 5  # 5-day EMA
+        k = 2 / (n + 1)  # Smoothing factor
 
-        # Calculate fair value using weighted average
-        if len(self.squid_ink_midprices) >= 3:
-            # Use all three weights with the three most recent midprices
-            fair_value = (weights[0] * self.squid_ink_midprices[-3] +
-                          weights[1] * self.squid_ink_midprices[-2] +
-                          weights[2] * self.squid_ink_midprices[-1])
+        # We need at least 5 midprices to calculate EMA
+        if len(self.kelp_midprices) >= 5:
+            # Calculate initial SMA for the first n periods
+            sma = sum(self.kelp_midprices[:n]) / n
+
+            # Calculate EMA starting from the SMA
+            ema = sma
+            for i in range(n, len(self.kelp_midprices)):
+                ema = self.kelp_midprices[i] * k + ema * (1 - k)
+
+            print(f"KELP Fair Value (5-day EMA including current): {ema:.2f}")
+            fair_value = ema
+        elif len(self.kelp_midprices) >= 2:
+            # If we have 2-4 midprices, use simple average
+            fair_value = sum(self.kelp_midprices) / len(self.kelp_midprices)
             print(
-                f"SQUID_INK Fair Value (weighted avg of 3 midprices): {fair_value:.2f}")
-        elif len(self.squid_ink_midprices) == 2:
-            # Use the last two weights with the two most recent midprices
-            fair_value = (weights[1] * self.squid_ink_midprices[-2] +
-                          weights[2] * self.squid_ink_midprices[-1])
-            # Normalize weights
-            weight_sum = weights[1] + weights[2]
-            fair_value = fair_value / weight_sum
-            print(
-                f"SQUID_INK Fair Value (weighted avg of 2 midprices): {fair_value:.2f}")
+                f"KELP Fair Value (simple avg of {len(self.kelp_midprices)} midprices): {fair_value:.2f}")
         else:
             # If we only have one midprice, use it directly
-            fair_value = self.squid_ink_midprices[-1]
+            fair_value = self.kelp_midprices[-1]
             print(
-                f"SQUID_INK Fair Value (using current midprice): {fair_value:.2f}")
+                f"KELP Fair Value (using current midprice): {fair_value:.2f}")
 
         return int(fair_value)
 
@@ -321,15 +355,15 @@ class Trader:
         for product_config in self.products:
             product_name = product_config['name']
 
-            # For SQUID_INK, calculate fair value dynamically
-            if product_name == 'SQUID_INK':
+            # For KELP, calculate fair value dynamically
+            if product_name == 'KELP':
                 # Create a copy of the product config to avoid modifying the original
                 product_config = product_config.copy()
                 # Calculate fair value based on current market conditions
-                product_config['fair_value'] = self.calculate_squid_ink_fair_value(
+                product_config['fair_value'] = self.calculate_kelp_fair_value(
                     state)
                 print(
-                    f"Using fair value for SQUID_INK: {product_config['fair_value']}")
+                    f"Using fair value for KELP: {product_config['fair_value']}")
 
             # Step 1: Market Taking
             market_take_orders, current_position = self.market_take(
