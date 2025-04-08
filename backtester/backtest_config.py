@@ -44,7 +44,7 @@ class BacktestConfig:
             'trades': "data/imc_prosperity_3/round-1-island-data-bottle/trades_round_1_day_-1.csv"
         }
 
-        self.trader_import = "from algorithmic_trading.round1.trader1 import Trader"
+        self.trader_import = "from algorithmic_trading.round1.trader2 import Trader"
 
 
         self.position_limits = {'SQUID_INK': 50, 'RAINFOREST_RESIN': 50, 'KELP': 50}
