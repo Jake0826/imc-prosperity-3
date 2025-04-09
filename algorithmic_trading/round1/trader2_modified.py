@@ -179,6 +179,7 @@ class Strategy:
         """Loads state from previously saved data."""
         pass # Default: no state to load
 
+#TODO maybe each stratety should send in its own parameters to cause a hard or soft liquidation, etc..
 class MarketMakingStrategy(Strategy):
     """Implements a market making strategy based on a 'true value'."""
     def __init__(self, symbol: Symbol, limit: int) -> None:
@@ -359,8 +360,8 @@ class KelpStrategy(MarketMakingStrategy):
         super().__init__(symbol, limit)
         # Parameters based on statistical analysis
         # Window size based on lag-1 autocorrelation
-        self.price_history = deque(maxlen=4)
-        self.reversion_strength = 0.48  # Observed lag-1 autocorrelation from buttom of ink.ipynb
+        self.price_history = deque(maxlen=4) #0.52 crossing rate
+        self.reversion_strength = 0.48  # Observed lag-1 autocorrelation from buttom of kelp.ipynb
 
     """Market making strategy for KELP using mid-price of most popular bid/ask."""
     def get_true_value(self, state: TradingState) -> int | None:
