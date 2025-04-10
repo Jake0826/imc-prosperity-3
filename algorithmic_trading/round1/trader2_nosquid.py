@@ -197,7 +197,7 @@ class MarketMakingStrategy(Strategy):
         super().__init__(symbol, limit)
         # Tracks if position limit was hit recently for liquidation logic
         self.window: deque[bool] = deque()
-        self.window_size = 5  # How many ticks to look back for liquidation decisions
+        self.window_size = 10  # How many ticks to look back for liquidation decisions
 
     @abstractmethod
     def get_true_value(self, state: TradingState) -> int | None:
@@ -206,9 +206,6 @@ class MarketMakingStrategy(Strategy):
         raise NotImplementedError()
 
     def act(self, state: TradingState) -> None:
-        POSITION_LIMIT_MULTIPLIER = 0.5
-        TRIGGER_WINDOW_MULTIPLIER = 0.95
-
         """Market making logic based on true value and liquidation flags."""
         true_value = self.get_true_value(state)
         if true_value is None:
@@ -233,7 +230,8 @@ class MarketMakingStrategy(Strategy):
 
         # --- Liquidation Logic ---
         # Update window tracking recent limit hits
-        self.window.append(abs(position) >= self.limit * TRIGGER_WINDOW_MULTIPLIER)  # Trigger near limit
+        self.window.append(abs(position) >= self.limit *
+                           0.95)  # Trigger near limit
         if len(self.window) > self.window_size:
             self.window.popleft()
 
@@ -254,11 +252,11 @@ class MarketMakingStrategy(Strategy):
         max_buy_price = true_value - 1
         min_sell_price = true_value + 1
         # If very long, willing to buy only much lower / sell closer to TV
-        if position > self.limit * POSITION_LIMIT_MULTIPLIER:
+        if position > self.limit * 0.5:
             max_buy_price = true_value - 2  # Less eager to buy more
             min_sell_price = true_value     # More eager to sell
         # If very short, willing to sell only much higher / buy closer to TV
-        elif position < self.limit * -POSITION_LIMIT_MULTIPLIER:
+        elif position < self.limit * -0.5:
             max_buy_price = true_value     # More eager to buy
             min_sell_price = true_value + 2  # Less eager to sell more
 
@@ -445,39 +443,71 @@ class KelpStrategy(MarketMakingStrategy):
             return None  # Return None on any error during calculation
 
 
-class SquidInkStrategy(Strategy):
-    """
-    Market making strategy for SQUID_INK using volume-weighted pricing.
-    """
-
-    def __init__(self, symbol: str, limit: int) -> None:
-        """
-        Initialize the strategy with volume threshold parameters.
-        """
+class SquidInkStrategy(MarketMakingStrategy):
+    def __init__(self, symbol: Symbol, limit: int) -> None:
         super().__init__(symbol, limit)
+        # Parameters based on statistical analysis
+        # Window size based on lag-1 autocorrelation
+        self.price_history = deque(maxlen=4)  # 0.52 crossing rate
+        # Observed lag-1 autocorrelation from buttom of kelp.ipynb
+        self.reversion_strength = 0.0
 
-        logger.print(f"SquidInkStrategy Initialized for {symbol}")
+    """Market making strategy for KELP using mid-price of most popular bid/ask."""
 
-    def _calculate_fair_value(self, state: TradingState) -> int | None:
-        """
-        Calculate fair value based on highest volume bid and ask.
-        """
-        pass
+    def get_true_value(self, state: TradingState) -> int | None:
+        """Calculates true value based on the mid-point of the most popular bid/ask prices."""
+        order_depth = state.order_depths.get(self.symbol)
+        if not order_depth or not order_depth.buy_orders or not order_depth.sell_orders:
+            logger.print(
+                f"WARN: Empty buy or sell orders for {self.symbol}. Cannot calculate popular price FV.")
+            return None  # Cannot determine if order book is empty or one-sided
 
-    def act(self, state: TradingState) -> None:
-        """
-        Executes market taking logic for SQUID_INK.
-        """
-        # Get State Variables
-        pass
+        try:
+            # Find the price level with the highest volume (most popular)
+            popular_buy_price = max(
+                order_depth.buy_orders.items(), key=lambda item: item[1])[0]
+            popular_sell_price = min(order_depth.sell_orders.items(
+            ), key=lambda item: abs(item[1]))[0]  # Use abs for sell volume
 
-    def save(self) -> JSON:
-        """Save strategy state."""
-        return {}  # No state to save in this version
+            # Ensure spread is positive
+            if popular_sell_price <= popular_buy_price:
+                logger.print(
+                    f"WARN: Popular sell price {popular_sell_price} <= popular buy price {popular_buy_price} for {self.symbol}. Using best bid/ask instead.")
+                # Fallback to best bid/ask mid-price if popular prices are crossed
+                best_ask = min(order_depth.sell_orders.keys())
+                best_bid = max(order_depth.buy_orders.keys())
+                if best_ask > best_bid:
+                    return round((best_bid + best_ask) / 2)
+                else:
+                    logger.print(
+                        f"WARN: Best bid {best_bid} >= best ask {best_ask}. Cannot calculate FV.")
+                    return None  # Still cannot determine
 
-    def load(self, data: JSON) -> None:
-        """Load strategy state."""
-        pass  # No state to load in this version
+            # Calculate mid-point of popular prices
+            current_price = ((popular_buy_price + popular_sell_price) / 2)
+            return int(round(current_price)) 
+            # return current_price
+            # Update price history
+            self.price_history.append(current_price)
+
+            # Need at least a few prices for meaningful calculation
+            if len(self.price_history) < 3:
+                return int(round(current_price)), {}
+
+            # Calculate short-term mean and standard deviation
+            short_term_mean = sum(self.price_history) / len(self.price_history)
+            deviation = current_price - short_term_mean
+
+            # Calculate fair value based on mean reversion expectation
+            # When price is high, expect it to fall; when low, expect it to rise
+            fair_value = current_price - (deviation * self.reversion_strength)
+
+            return int(round(fair_value))  # , metrics
+
+        except Exception as e:
+            logger.print(
+                f"ERROR calculating popular price FV for {self.symbol}: {e}")
+            return None  # Return None on any error during calculation
 
 
 class Trader:
@@ -494,7 +524,7 @@ class Trader:
         self.strategies = {symbol: clazz(symbol, limits[symbol]) for symbol, clazz in {
             "RAINFOREST_RESIN": ResinStrategy,
             "KELP": KelpStrategy,
-            #"SQUID_INK": KelpStrategy,
+            "SQUID_INK": SquidInkStrategy,
             # Add other products and strategies here for later rounds
         }.items() if symbol in limits}  # Only initialize strategies for symbols with defined limits
 
@@ -539,9 +569,23 @@ class Trader:
                 logger.print(f"Running strategy for {symbol}...")
                 try:
                     # Get orders from the strategy's run method
-                    orders[symbol] = strategy.run(state)
-                    logger.print(
-                        f"  {symbol} Orders Generated: {len(orders[symbol])}")
+                    if False:#symbol == "SQUID_INK" == state.timestamp >= 500000:
+                        current_position = state.position.get(symbol, 0)
+                        if current_position > 0:
+                            # Sell the entire position
+                            orders[symbol] = [Order(symbol, state.order_depths[symbol].sell_orders.keys()[0], -current_position)]
+                            logger.print(f"Liquidating {current_position} units of {symbol}.")
+                        elif current_position < 0:
+                            # Buy the entire position
+                            orders[symbol] = [Order(symbol, state.order_depths[symbol].buy_orders.keys()[0], abs(current_position))]
+                            logger.print(f"Liquidating {abs(current_position)} units of {symbol}.")
+                        else:
+                            logger.print(f"No position to liquidate for {symbol}.")
+                        #liquid all squid ink positions if have any from orderbook
+                    else:
+                        orders[symbol] = strategy.run(state)
+                        logger.print(
+                            f"  {symbol} Orders Generated: {len(orders[symbol])}")
                 except Exception as e:
                     logger.print(f"ERROR running strategy {symbol}: {e}")
                     # Submit no orders for this symbol if strategy fails
