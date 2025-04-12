@@ -27,7 +27,12 @@ class BacktestConfig:
     - Initial positions and trading parameters
     """
 
-    def __init__(self, round_number: int, file_paths: Dict[str, str] = None, trader_import: str = None):
+    def __init__(
+        self,
+        round_number: int,
+        file_paths: Dict[str, str] = None,
+        trader_import: str = None,
+    ):
         """
         Initialize backtesting configuration.
 
@@ -38,17 +43,33 @@ class BacktestConfig:
         """
         self.round = round_number
 
-
         self.file_paths = {
-            'prices': "data/imc_prosperity_3/round-1-island-data-bottle/prices_round_1_day_0.csv",
-            'trades': "data/imc_prosperity_3/round-1-island-data-bottle/trades_round_1_day_0.csv"
+            "prices": "data/imc_prosperity_3/round-2-island-data-bottle/prices_round_2_day_0.csv",
+            "trades": "data/imc_prosperity_3/round-2-island-data-bottle/trades_round_2_day_0.csv",
         }
 
-        self.trader_import = "from algorithmic_trading.round1.trader2_modified import Trader"
+        self.trader_import = "from algorithmic_trading.round2.redo import Trader"
 
-
-        self.position_limits = {'SQUID_INK': 50, 'RAINFOREST_RESIN': 50, 'KELP': 50}
+        self.position_limits = {
+            "RAINFOREST_RESIN": 50,
+            "KELP": 50,
+            "SQUID_INK": 50,
+            "CROISSANTS": 250,
+            "JAMS": 350,
+            "DJEMBES": 60,
+            "PICNIC_BASKET1": 60,
+            "PICNIC_BASKET2": 100,
+        }
         self.submission_id = "YOU"
 
-        self.tickers = ['SQUID_INK', 'RAINFOREST_RESIN', 'KELP']
+        self.tickers = [
+            "RAINFOREST_RESIN",
+            "KELP",
+            "SQUID_INK",
+            "CROISSANTS",
+            "JAMS",
+            "DJEMBES",
+            "PICNIC_BASKET1",
+            "PICNIC_BASKET2",
+        ]
         self.initial_positions = {symbol: 0 for symbol in self.tickers}
