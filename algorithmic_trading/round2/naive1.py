@@ -7,6 +7,7 @@ from collections import deque
 import math
 import jsonpickle
 import numpy as np
+from statistics import mean, stdev
 
 from datamodel import Listing, Observation, Order, OrderDepth, ProsperityEncoder, Symbol, Trade, TradingState, Time, Symbol, Product, Position, UserId, ObservationValue
 JSON = Any
@@ -584,340 +585,138 @@ class SquidInkStrategy(Strategy):
 class BasketStrategy(Strategy):
     def __init__(self, symbol: Symbol, limit: int) -> None:
         super().__init__(symbol, limit)
-        self.basket_components = {
-            "CROISSANTS": 4,  # 4 croissants per basket
-            "JAMS": 2,        # 2 jams per basket
-        }
-        self.min_profit = 1  # Minimum profit per trade to execute
+        # Define basket compositions
         if symbol == "PICNIC_BASKET1":
-            self.components = {
-                "CROISSANTS": 6,
-                "JAMS": 3,
-                "DJEMBES": 1
-            }
+            self.basket_components = {"CROISSANTS": 6, "JAMS": 3, "DJEMBES": 1}
         elif symbol == "PICNIC_BASKET2":
-            self.components = {
-                "CROISSANTS": 4,
-                "JAMS": 2
-            }
+            self.basket_components = {"CROISSANTS": 4, "JAMS": 2}
 
-    def create_synthetic_orderbook(self, state: TradingState) -> tuple[dict, dict]:
-        """
-        Creates a synthetic order book that shows total price and quantity 
-        for both buy and sell sides, using the basket_components dictionary.
+        # Trading parameters
+        self.rolling_window = 30  # Window for calculating rolling statistics
+        self.spread_history = deque(maxlen=self.rolling_window)
+        self.min_z_score = 0  # Minimum z-score to trigger trades
+        self.max_position_scale = 0.8  # Maximum position as fraction of limit
+        self.position_step = 0.2  # How much to adjust position per trade
 
-        Returns:
-        - synthetic_buy_orders: dict mapping total price -> quantity
-        - synthetic_sell_orders: dict mapping total price -> quantity
+    def calculate_spread(self, state: TradingState) -> float:
+        """Calculate the spread between basket and synthetic price."""
+        # Get best prices for basket
+        basket_depth = state.order_depths.get(self.symbol)
+        if not basket_depth or not basket_depth.buy_orders or not basket_depth.sell_orders:
+            return 0.0
 
-        Each price in these dictionaries also has a 'details' key 
-        that contains component prices and quantities.
-        """
-        synthetic_buy_orders = {}  # price -> quantity
-        synthetic_sell_orders = {}  # price -> quantity
+        best_basket_bid = max(basket_depth.buy_orders.keys())
+        best_basket_ask = min(basket_depth.sell_orders.keys())
+        basket_mid = (best_basket_bid + best_basket_ask) / 2
 
-        # Check if all components exist in the order book
-        for component in self.basket_components:
+        # Calculate synthetic price
+        synthetic_price = 0
+        for component, qty in self.basket_components.items():
             if component not in state.order_depths:
-                return {}, {}
+                return 0.0
 
-        # Generate all possible combinations for synthetic BUY orders
-        self._generate_buy_synthetic_orders(state, synthetic_sell_orders)
+            component_depth = state.order_depths[component]
+            if not component_depth.buy_orders or not component_depth.sell_orders:
+                return 0.0
 
-        # Generate all possible combinations for synthetic SELL orders
-        self._generate_sell_synthetic_orders(state, synthetic_buy_orders)
+            # Use mid price of component
+            best_bid = max(component_depth.buy_orders.keys())
+            best_ask = min(component_depth.sell_orders.keys())
+            component_mid = (best_bid + best_ask) / 2
+            synthetic_price += component_mid * qty
+        #print(basket_mid - synthetic_price)
+        return basket_mid - synthetic_price
 
-        return synthetic_buy_orders, synthetic_sell_orders
+    def calculate_z_score(self, current_spread: float) -> float:
+        """Calculate z-score based on rolling statistics."""
+        if len(self.spread_history) < 10:  # Need at least 5 points for meaningful stats
+            return 0.0
 
-    def _generate_buy_synthetic_orders(self, state, synthetic_sell_orders):
-        """
-        Generates synthetic sell orders by looking at component sell orders.
-        We would BUY components to create a synthetic basket.
-        """
-        # Get all possible combinations of component prices
-        component_info = {}
+        # Calculate rolling mean and standard deviation
+        mean_spread = sum(self.spread_history) / len(self.spread_history)
+        std_dev = stdev(self.spread_history)
 
-        for component, qty_needed in self.basket_components.items():
-            order_depth = state.order_depths[component]
-            if not order_depth.sell_orders:
-                return  # Can't create synthetic baskets if any component is missing sell orders
+        if std_dev == 0:  # Avoid division by zero
+            return 0.0
 
-            # Store sell prices and quantities for this component
-            component_info[component] = []
+        return (current_spread - 0) / 70#std_dev
 
-            for price, qty in order_depth.sell_orders.items():
-                # Convert negative sell quantity to positive
-                abs_qty = abs(qty)
-                max_baskets = abs_qty // qty_needed
+    def calculate_target_position(self, z_score: float, current_position: int) -> int:
+        """Calculate target position based on z-score and current position."""
+        if abs(z_score) < self.min_z_score:
+            return current_position  # No trade if z-score too small
 
-                if max_baskets > 0:
-                    component_info[component].append((price, max_baskets))
+        # Calculate position adjustment
+        # Cap at max_position_scale
+        position_scale = abs(z_score)#min(abs(z_score) / 2.0, self.max_position_scale)
+        target_position = int(
+            self.limit * position_scale * (1 if z_score < 0 else -1))
 
-        # Generate all possible combinations of component prices
-        self._generate_synthetic_combinations(
-            list(self.basket_components.keys()),
-            0,
-            {},
-            component_info,
-            synthetic_sell_orders,
-            is_buy=True
-        )
+        # # Smooth position changes
+        # position_delta = target_position - current_position
+        # max_delta = int(self.limit * self.position_step)
+        # if abs(position_delta) > max_delta:
+        #     target_position = current_position + \
+        #         (max_delta if position_delta > 0 else -max_delta)
 
-    def _generate_sell_synthetic_orders(self, state, synthetic_buy_orders):
-        """
-        Generates synthetic buy orders by looking at component buy orders.
-        We would SELL components to create a synthetic basket.
-        """
-        # Get all possible combinations of component prices
-        component_info = {}
+        return target_position
 
-        for component, qty_needed in self.basket_components.items():
-            order_depth = state.order_depths[component]
-            if not order_depth.buy_orders:
-                return  # Can't create synthetic baskets if any component is missing buy orders
-
-            # Store buy prices and quantities for this component
-            component_info[component] = []
-
-            for price, qty in order_depth.buy_orders.items():
-                max_baskets = qty // qty_needed
-
-                if max_baskets > 0:
-                    component_info[component].append((price, max_baskets))
-
-        # Generate all possible combinations of component prices
-        self._generate_synthetic_combinations(
-            list(self.basket_components.keys()),
-            0,
-            {},
-            component_info,
-            synthetic_buy_orders,
-            is_buy=False
-        )
-
-    def _generate_synthetic_combinations(self, components, index, current_combo, component_quantities, result_orders, is_buy):
-        """
-        Recursively generates all possible price combinations for synthetic orders.
-
-        Args:
-            components: List of component names
-            index: Current component index
-            current_combo: Current combination being built
-            component_quantities: Dict of component -> list of (price, max_baskets) tuples
-            result_orders: Dict to store the results
-            is_buy: True if generating buy orders, False if generating sell orders
-        """
-        if index == len(components):
-            if not current_combo:
-                return
-
-            # Calculate total price and minimum quantity
-            total_price = 0
-            min_quantity = float('inf')
-
-            for component, details in current_combo.items():
-                component_price = details["price"]
-                component_qty = details["quantity"]
-                component_max_baskets = details["max_baskets"]
-
-                total_price += component_price * component_qty
-                min_quantity = min(min_quantity, component_max_baskets)
-
-            # Add to result orders
-            if total_price in result_orders:
-                # If price already exists, update quantity and add details
-                result_orders[total_price]["quantity"] += min_quantity
-                result_orders[total_price]["details"].append({
-                    "quantity": min_quantity,
-                    "components": {k: {"price": v["price"], "quantity": v["quantity"]}
-                                   for k, v in current_combo.items()}
-                })
-            else:
-                # Create new entry
-                result_orders[total_price] = {
-                    "quantity": min_quantity,
-                    "details": [{
-                        "quantity": min_quantity,
-                        "components": {k: {"price": v["price"], "quantity": v["quantity"]}
-                                       for k, v in current_combo.items()}
-                    }]
-                }
+    def execute_trade(self, state: TradingState, quantity: int, is_buy: bool) -> None:
+        """Execute a trade in the basket and its components."""
+        if quantity == 0:
             return
 
-        # Get current component
-        component = components[index]
+        basket_depth = state.order_depths.get(self.symbol)
+        if not basket_depth:
+            return
 
-        # Try each price for this component
-        for price, max_baskets in component_quantities[component]:
-            # Add this component to the current combination
-            current_combo[component] = {
-                "price": price,
-                "quantity": self.basket_components[component],
-                "max_baskets": max_baskets
-            }
-
-            # Recursive call to process the next component
-            self._generate_synthetic_combinations(
-                components,
-                index + 1,
-                current_combo,
-                component_quantities,
-                result_orders,
-                is_buy
-            )
-
-            # Remove this component for backtracking
-            del current_combo[component]
-
-    def execute_basket_trade(self, state: TradingState, is_buy: bool, price: int, quantity: int, details: list) -> None:
-        """
-        Executes a basket trade by executing all component orders at their specified prices.
-
-        Args:
-            is_buy: True if buying the basket (selling components), False if selling the basket (buying components)
-            price: The total price of the basket
-            quantity: The number of baskets to trade
-            details: List of detail objects containing component breakdowns
-        """
         if is_buy:
-            # Buy the basket at the specified price
-            self.buy(price, quantity)
+            # Buy basket
+            best_ask = min(basket_depth.sell_orders.keys())
+            self.buy(best_ask, quantity)
 
-            # Calculate which components to sell
-            # For simplicity, use the first combination in details list
-            component_breakdown = details[0]["components"]
-
-            # Sell all components at their specified prices
-            for component, details in component_breakdown.items():
-                component_price = details["price"]
-                component_qty = details["quantity"] * quantity
-                self.sell(component_price, component_qty, component)
-                logger.print(
-                    f"Sell {component}: {component_qty} @ {component_price}")
-
-            # Calculate synthetic price (sum of component prices)
-            synthetic_price = sum(details["price"] * details["quantity"]
-                                  for component, details in component_breakdown.items())
-            logger.print(
-                f"Arbitrage: Bought basket at {price}, sold components for total {synthetic_price * quantity}")
+            # Sell components
+            for component, qty in self.basket_components.items():
+                if component in state.order_depths:
+                    component_depth = state.order_depths[component]
+                    if component_depth.buy_orders:
+                        best_bid = max(component_depth.buy_orders.keys())
+                        self.sell(best_bid, qty * quantity, component)
         else:
-            # Sell the basket at the specified price
-            self.sell(price, quantity)
+            # Sell basket
+            best_bid = max(basket_depth.buy_orders.keys())
+            self.sell(best_bid, quantity)
 
-            # Calculate which components to buy
-            # For simplicity, use the first combination in details list
-            component_breakdown = details[0]["components"]
-
-            # Buy all components at their specified prices
-            for component, details in component_breakdown.items():
-                component_price = details["price"]
-                component_qty = details["quantity"] * quantity
-                self.buy(component_price, component_qty, component)
-                logger.print(
-                    f"Buy {component}: {component_qty} @ {component_price}")
-
-            # Calculate synthetic price (sum of component prices)
-            synthetic_price = sum(details["price"] * details["quantity"]
-                                  for component, details in component_breakdown.items())
-            logger.print(
-                f"Arbitrage: Sold basket at {price}, bought components for total {synthetic_price * quantity}")
+            # Buy components
+            for component, qty in self.basket_components.items():
+                if component in state.order_depths:
+                    component_depth = state.order_depths[component]
+                    if component_depth.sell_orders:
+                        best_ask = min(component_depth.sell_orders.keys())
+                        self.buy(best_ask, qty * quantity, component)
 
     def act(self, state: TradingState) -> None:
+        # Calculate current spread and update history
+        current_spread = self.calculate_spread(state)
+        if current_spread != 0.0:  # Only update if we got a valid spread
+            self.spread_history.append(current_spread)
 
-        # Create synthetic order book with detailed component breakdowns
-        synthetic_buy_orders, synthetic_sell_orders = self.create_synthetic_orderbook(
-            state)
-        if not synthetic_buy_orders or not synthetic_sell_orders:
-            return
+        # Calculate z-score
+        z_score = self.calculate_z_score(current_spread)
+        print(z_score)
+        # Get current position and calculate target
+        current_position = state.position.get(self.symbol, 0)
+        target_position = self.calculate_target_position(
+            z_score, current_position)
 
-        # Get actual basket order book
-        basket_order_depth = state.order_depths.get(self.symbol)
-        if not basket_order_depth or not basket_order_depth.buy_orders or not basket_order_depth.sell_orders:
-            return
+        # Calculate trade quantity
+        trade_quantity = target_position - current_position
 
-        # Log the synthetic order book for transparency
-        logger.print("=== SYNTHETIC ORDER BOOK ===")
-
-        # Print buy orders
-        if synthetic_buy_orders:
-            logger.print("BUY ORDERS:")
-            for price in sorted(synthetic_buy_orders.keys(), reverse=True):
-                logger.print(
-                    f"  Price: {price}, Quantity: {synthetic_buy_orders[price]['quantity']}")
-
-        # Print sell orders
-        if synthetic_sell_orders:
-            logger.print("SELL ORDERS:")
-            for price in sorted(synthetic_sell_orders.keys()):
-                logger.print(
-                    f"  Price: {price}, Quantity: {synthetic_sell_orders[price]['quantity']}")
-
-        logger.print("===========================")
-
-        # Get best synthetic prices
-        best_synthetic_bid = max(
-            synthetic_buy_orders.keys()) if synthetic_buy_orders else 0
-        best_synthetic_ask = min(synthetic_sell_orders.keys(
-        )) if synthetic_sell_orders else float('inf')
-
-        # Get best actual basket prices
-        best_basket_bid = max(basket_order_depth.buy_orders.keys())
-        best_basket_ask = min(basket_order_depth.sell_orders.keys())
-
-        # Calculate position limits
-        position = state.position.get(self.symbol, 0)
-        max_buy = self.limit - position
-        max_sell = self.limit + position
-
-        # Case 1: Basket is cheaper than synthetic (buy basket, sell components)
-        if best_basket_ask < best_synthetic_bid - self.min_profit:
-            # Here we can buy the basket and sell the components for a profit
-            basket_quantity = min(
-                max_buy,
-                abs(basket_order_depth.sell_orders[best_basket_ask]),
-                synthetic_buy_orders[best_synthetic_bid]["quantity"]
-            )
-            if basket_quantity > 0:
-                # Buy basket
-                basket_quantity = 1
-                self.buy(best_basket_ask, basket_quantity)
-
-                # Execute component orders for selling
-                self.execute_basket_trade(
-                    state,
-                    True,  # is_buy = True means we're buying the basket and selling components
-                    best_synthetic_bid,
-                    basket_quantity,
-                    synthetic_buy_orders[best_synthetic_bid]["details"]
-                )
-
-                logger.print(
-                    f"Arbitrage profit: {(best_synthetic_bid - best_basket_ask) * basket_quantity}")
-
-        # Case 2: Synthetic is cheaper than basket (buy components, sell basket)
-        elif best_basket_bid > best_synthetic_ask + self.min_profit:
-            # Here we can buy the components and sell the basket for a profit
-            basket_quantity = min(
-                max_sell,
-                basket_order_depth.buy_orders[best_basket_bid],
-                synthetic_sell_orders[best_synthetic_ask]["quantity"]
-            )
-            if basket_quantity > 0:
-                # Sell basket
-                basket_quantity = 1
-                self.sell(best_basket_bid, basket_quantity)
-
-                # Execute component orders for buying
-                self.execute_basket_trade(
-                    state,
-                    False,  # is_buy = False means we're selling the basket and buying components
-                    best_synthetic_ask,
-                    basket_quantity,
-                    synthetic_sell_orders[best_synthetic_ask]["details"]
-                )
-
-                logger.print(
-                    f"Arbitrage profit: {(best_basket_bid - best_synthetic_ask) * basket_quantity}")
+        # Execute trade if needed
+        if trade_quantity != 0:
+            self.execute_trade(state, abs(trade_quantity), trade_quantity > 0)
+            logger.print(
+                f"Z-score: {z_score:.2f}, Position: {current_position} -> {target_position}")
 
 
 class Trader:
@@ -937,11 +736,11 @@ class Trader:
 
         # Map symbols to their corresponding strategy classes
         self.strategies = {symbol: clazz(symbol, limits[symbol]) for symbol, clazz in {
-            "RAINFOREST_RESIN": ResinStrategy,
-            "KELP": KelpStrategy,
-            "SQUID_INK": SquidInkStrategy,
+            # "RAINFOREST_RESIN": ResinStrategy,
+            # "KELP": KelpStrategy,
+            # "SQUID_INK": SquidInkStrategy,
             "PICNIC_BASKET1": BasketStrategy,
-            "PICNIC_BASKET2": BasketStrategy
+            # "PICNIC_BASKET2": BasketStrategy
             # Add other products and strategies here for later rounds
         }.items() if symbol in limits}  # Only initialize strategies for symbols with defined limits
 
@@ -1057,9 +856,10 @@ class Trader:
                 logger.print(f"Running strategy for {symbol}...")
                 try:
                     strategy_orders = strategy.run(state)
+                    # print(strategy_orders)
 
                     # Special handling for basket strategies
-                    if symbol in ["PICNIC_BASKET1", "PICNIC_BASKET2"]:
+                    if symbol in ["PICNIC_BASKET1"]:  # , "PICNIC_BASKET2"]:
                         # For basket strategies, orders contain multiple symbols
                         for order in strategy_orders:
                             order_symbol = order.symbol
@@ -1096,7 +896,7 @@ class Trader:
                 f"ERROR encoding traderData: {e}. Sending empty state.")
             trader_data_out = "{}"  # Send empty JSON object string on error
 
-        cleaned_orders = orders#self.clean_orders(orders)
+        cleaned_orders = self.clean_orders(orders)
         logger.flush(state, cleaned_orders, conversions, trader_data_out)
 
         return cleaned_orders, conversions, trader_data_out
