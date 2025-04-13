@@ -218,7 +218,7 @@ class ProductData:
         "name": "RAINFOREST_RESIN",
         "type": "standard",
         "pos_limit": 50,
-        "fair_value": 9998,
+        "fair_value": 10000,
         "base_edge": 2,
         "extreme_edge": 4,
         "zero_edge": 0,
@@ -332,6 +332,8 @@ class Trader:
             ProductData.PICNIC_BASKET2,
         ]
         self.trader_data = {"sma_history": {}, "wma_history": {}}
+        self.resin_window = deque(maxlen=10)
+
         for product_config in self.products:
             name = product_config["name"]
             # Initialize SMA history for SMA and Mean Reversion methods
@@ -462,6 +464,129 @@ class Trader:
 
         return int(round(fair_value))
 
+    def resin_market_make(
+        self,
+        state: TradingState,
+        product_name: str,
+        product_config: Dict,
+        current_position: int,
+    ) -> tuple[List[Order], int]:
+        """Special market making strategy for Rainforest Resin with fixed fair value."""
+        orders = []
+        order_depth = state.order_depths.get(product_name)
+        if not order_depth:
+            return orders, current_position
+
+        fair_value = product_config["fair_value"]
+        position_limit = product_config["pos_limit"]
+
+        # Initialize window if not exists
+        if not hasattr(self, 'resin_window'):
+            self.resin_window = deque(maxlen=10)
+
+        # Update position tracking window
+        self.resin_window.append(abs(current_position)
+                                 >= position_limit * 0.95)
+
+        # Determine liquidation flags
+        soft_liquidate = False
+        hard_liquidate = False
+        if len(self.resin_window) == 10:  # Full window
+            limit_hits = sum(self.resin_window)
+            # Soft liquidate if limit hit often recently AND currently at limit
+            soft_liquidate = limit_hits >= 5 and self.resin_window[-1]
+            # Hard liquidate if limit hit consistently
+            hard_liquidate = limit_hits == 10
+
+        # Calculate remaining capacity
+        to_buy_capacity = position_limit - current_position
+        to_sell_capacity = position_limit + current_position
+
+        # Base prices
+        max_buy_price = fair_value - 1
+        min_sell_price = fair_value + 1
+
+        # Adjust for large positions
+        if current_position > position_limit * 0.5:
+            max_buy_price = fair_value - 2
+            min_sell_price = fair_value
+        elif current_position < -position_limit * 0.5:
+            max_buy_price = fair_value
+            min_sell_price = fair_value + 2
+
+        # Sort orders
+        buy_orders = sorted(order_depth.buy_orders.items(), reverse=True)
+        sell_orders = sorted(order_depth.sell_orders.items())
+
+        # Take favorable orders
+        for price, volume in sell_orders:
+            if to_buy_capacity > 0 and price <= max_buy_price:
+                quantity = min(to_buy_capacity, abs(volume))
+                orders.append(Order(product_name, price, quantity))
+                to_buy_capacity -= quantity
+                current_position += quantity
+            else:
+                break
+
+        for price, volume in buy_orders:
+            if to_sell_capacity > 0 and price >= min_sell_price:
+                quantity = min(to_sell_capacity, abs(volume))
+                orders.append(Order(product_name, price, -quantity))
+                to_sell_capacity -= quantity
+                current_position -= quantity
+            else:
+                break
+
+        # Liquidation orders - more aggressive when at limits
+        if hard_liquidate:
+            if to_buy_capacity > 0:
+                quantity = to_buy_capacity
+                orders.append(Order(product_name, fair_value, quantity))
+                current_position += quantity
+            if to_sell_capacity > 0:
+                quantity = to_sell_capacity
+                orders.append(Order(product_name, fair_value, -quantity))
+                current_position -= quantity
+        elif soft_liquidate:
+            if to_buy_capacity > 0:
+                quantity = to_buy_capacity
+                orders.append(Order(product_name, fair_value - 1, quantity))
+                current_position += quantity
+            if to_sell_capacity > 0:
+                quantity = to_sell_capacity
+                orders.append(Order(product_name, fair_value + 1, -quantity))
+                current_position -= quantity
+
+        # Passive market making - only if not liquidating
+        if not (hard_liquidate or soft_liquidate):
+            if to_buy_capacity > 0:
+                target_buy_price = max_buy_price
+                if buy_orders:
+                    popular_buy_price = max(
+                        buy_orders, key=lambda tup: tup[1])[0]
+                    target_buy_price = min(
+                        max_buy_price, popular_buy_price + 1)
+                target_buy_price = min(target_buy_price, min_sell_price - 1)
+                if target_buy_price < min_sell_price:
+                    orders.append(
+                        Order(product_name, target_buy_price, to_buy_capacity))
+                    current_position += to_buy_capacity
+
+            if to_sell_capacity > 0:
+                target_sell_price = min_sell_price
+                if sell_orders:
+                    popular_sell_price = min(
+                        sell_orders, key=lambda tup: tup[1])[0]
+                    target_sell_price = max(
+                        min_sell_price, popular_sell_price - 1)
+                target_sell_price = max(target_sell_price, max_buy_price + 1)
+                if target_sell_price > max_buy_price:
+                    orders.append(
+                        Order(product_name, target_sell_price, -to_sell_capacity))
+                    current_position -= to_sell_capacity
+
+        return orders
+    
     def calculate_basket_theo_range(
         self, state: TradingState, basket_config: Dict
     ) -> Tuple[Optional[float], Optional[float]]:
@@ -712,16 +837,22 @@ class Trader:
             product_orders = []
 
             if product_type == "standard":
-                # Check if fair value was successfully calculated for standard products
                 if calculated_fv is not None:
-                    take_orders, pos_after_take = self.market_take(
-                        state, product_name, product_config, current_pos
-                    )
-                    product_orders.extend(take_orders)
-                    make_orders = self.market_make(
-                        product_name, product_config, pos_after_take
-                    )
-                    product_orders.extend(make_orders)
+                    if product_name == ProductData.RAINFOREST_RESIN["name"]:
+                        resin_orders = self.resin_market_make(
+                            state, product_name, product_config, current_positions.get(
+                                product_name, 0)
+                        )
+                        product_orders.extend(resin_orders)
+                    else:
+                        take_orders, pos_after_take = self.market_take(
+                            state, product_name, product_config, current_pos
+                        )
+                        product_orders.extend(take_orders)
+                        make_orders = self.market_make(
+                            product_name, product_config, pos_after_take
+                        )
+                        product_orders.extend(make_orders)
                 else:
                     logger.print(
                         f"WARN ({product_name}): Skipping standard trading, failed FV calc."
