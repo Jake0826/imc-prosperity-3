@@ -331,7 +331,7 @@ class Trader:
             ProductData.PICNIC_BASKET1,
             ProductData.PICNIC_BASKET2,
         ]
-        self.trader_data = {"sma_history": {}, "wma_history": {}}
+        self.trader_data = {"sma_history": {}, "wma_history": {}, "squid_ink_history": []}
         self.resin_window = deque(maxlen=10)
 
         for product_config in self.products:
@@ -749,6 +749,88 @@ class Trader:
             )
         return orders, current_position
 
+    def simple_squid_ink_strategy(self, state: TradingState, product_config: Dict) -> List[Order]:
+        """
+        Simple mean reversion strategy for Squid Ink.
+        """
+        symbol = "SQUID_INK"
+        orders = []
+        position_limit = 50
+        trade_size = 50
+        lookback_period = 50
+        
+        # Skip if no order data
+        if symbol not in state.order_depths:
+            return orders
+        
+        order_depth = state.order_depths[symbol]
+        if not order_depth.buy_orders or not order_depth.sell_orders:
+            return orders
+        
+        # Find highest volume prices
+        highest_vol_bid = max(order_depth.buy_orders.items(), key=lambda x: x[1])[0]
+        highest_vol_ask = min(order_depth.sell_orders.items(), key=lambda x: abs(x[1]))[0]
+        current_mid = (highest_vol_bid + highest_vol_ask) / 2
+        
+        # Update price history
+        if "squid_ink_history" not in self.trader_data:
+            self.trader_data["squid_ink_history"] = []
+        
+        self.trader_data["squid_ink_history"].append(current_mid)
+        
+        if len(self.trader_data["squid_ink_history"]) > lookback_period:
+            self.trader_data["squid_ink_history"].pop(0)
+        
+        # Not enough data yet
+        if len(self.trader_data["squid_ink_history"]) < lookback_period:
+            return orders
+        
+        # Calculate simple average (no weights)
+        history = self.trader_data["squid_ink_history"]
+        avg_price = sum(history) / len(history)
+        
+        # Calculate deviation
+        deviation_pct = (current_mid - avg_price) / avg_price if avg_price > 0 else 0
+        deviation_threshold = 0.02
+        
+        # Get current position
+        current_position = state.position.get(symbol, 0)
+        
+        # Trade decisions
+        if deviation_pct > deviation_threshold:
+            # Price above average - go short
+            if current_position > -position_limit:
+                available_short = position_limit + current_position
+                size = min(available_short, trade_size)
+                if size > 0:
+                    best_bid = sorted(order_depth.buy_orders.items(), reverse=True)[0][0]
+                    orders.append(Order(symbol, best_bid, -size))
+        
+        elif deviation_pct < -deviation_threshold:
+            # Price below average - go long
+            if current_position < position_limit:
+                available_long = position_limit - current_position
+                size = min(available_long, trade_size)
+                if size > 0:
+                    best_ask = sorted(order_depth.sell_orders.items())[0][0]
+                    orders.append(Order(symbol, best_ask, size))
+        
+        # Exit logic
+        if current_position > 0 and deviation_pct > 0:
+            # Long position and price above average - exit
+            exit_size = min(current_position, trade_size)
+            best_bid = sorted(order_depth.buy_orders.items(), reverse=True)[0][0]
+            orders.append(Order(symbol, best_bid, -exit_size))
+        
+        elif current_position < 0 and deviation_pct < 0:
+            # Short position and price below average - exit
+            exit_size = min(-current_position, trade_size)
+            best_ask = sorted(order_depth.sell_orders.items())[0][0]
+            orders.append(Order(symbol, best_ask, exit_size))
+        
+        return orders
+
+
     # MODIFIED: Main run loop updated to handle mean_reversion fv_method
     def run(self, state: TradingState) -> tuple[dict[Symbol, list[Order]], int, str]:
         """Main trading function called by the exchange"""
@@ -844,6 +926,11 @@ class Trader:
                                 product_name, 0)
                         )
                         product_orders.extend(resin_orders)
+                    elif product_name == ProductData.SQUID_INK["name"]:
+                        squid_orders = self.simple_squid_ink_strategy(
+                            state, product_config
+                        )
+                        product_orders.extend(squid_orders)
                     else:
                         take_orders, pos_after_take = self.market_take(
                             state, product_name, product_config, current_pos
