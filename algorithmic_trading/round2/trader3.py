@@ -1,11 +1,16 @@
 import json
 from typing import Dict, List, Any, Optional, Tuple
+
+# Removed TypeAlias for broader compatibility if needed
+# from typing import TypeAlias
 from abc import abstractmethod
 from collections import deque
 import math
 
-import numpy as np
+# Removed jsonpickle as we are using json
+# import numpy as np # Not used currently
 
+# Assuming datamodel classes are imported or defined globally
 from datamodel import (
     Listing,
     Observation,
@@ -205,6 +210,7 @@ except ImportError:
                 return str(o)
 
 
+# --- Product Configurations ---
 class ProductData:
     """Namespace for product configurations"""
 
@@ -226,6 +232,7 @@ class ProductData:
         "pos_limit": 50,
         "fair_value": None,
         "sma_window": 15,
+        "fv_method": "sma",
         "base_edge": 1,
         "extreme_edge": 3,
         "zero_edge": 0,
@@ -239,6 +246,7 @@ class ProductData:
         "pos_limit": 50,
         "fair_value": None,
         "wma_weights": [4.52e-18, 7.789e-02, 9.221e-01],
+        "fv_method": "wma",
         "base_edge": 1,
         "extreme_edge": 4,
         "zero_edge": 0,
@@ -246,12 +254,15 @@ class ProductData:
         "max_order_size": 15,
         "position_reduction_threshold": 0.5,
     }
+    # MODIFIED: Added fv_method and reversion_strength for CROISSANTS and JAMS
     CROISSANTS = {
         "name": "CROISSANTS",
         "type": "standard",
         "pos_limit": 250,
         "fair_value": None,
         "sma_window": 20,
+        "fv_method": "mean_reversion",
+        "reversion_strength": 0.4,
         "base_edge": 1,
         "extreme_edge": 2,
         "zero_edge": 0,
@@ -265,6 +276,8 @@ class ProductData:
         "pos_limit": 350,
         "fair_value": None,
         "sma_window": 25,
+        "fv_method": "mean_reversion",
+        "reversion_strength": 0.35,
         "base_edge": 1,
         "extreme_edge": 2,
         "zero_edge": 0,
@@ -278,6 +291,7 @@ class ProductData:
         "pos_limit": 60,
         "fair_value": None,
         "sma_window": 10,
+        "fv_method": "sma",
         "base_edge": 1,
         "extreme_edge": 3,
         "zero_edge": 0,
@@ -320,13 +334,16 @@ class Trader:
         self.trader_data = {"sma_history": {}, "wma_history": {}}
         for product_config in self.products:
             name = product_config["name"]
+            # Initialize SMA history for SMA and Mean Reversion methods
             if product_config.get("sma_window"):
                 self.trader_data["sma_history"][name] = list()
+            # Initialize WMA history
             elif product_config.get("wma_weights"):
                 self.trader_data["wma_history"][name] = list()
         logger.print("Trader Initialized. Trading:", [p["name"] for p in self.products])
         logger.print("Initial Trader Data:", self.trader_data)
 
+    # --- Helper Methods for Pricing ---
     def _get_best_bid_ask_mid(
         self, state: TradingState, product_name: str
     ) -> Tuple[Optional[int], Optional[int], Optional[float]]:
@@ -345,6 +362,7 @@ class Trader:
             mid_price = (best_ask + best_bid) / 2.0
         return best_bid, best_ask, mid_price
 
+    # --- Fair Value Calculation Methods ---
     def calculate_sma_fair_value(
         self, state: TradingState, product_name: str, window_size: int
     ) -> int | None:
@@ -402,6 +420,48 @@ class Trader:
             return None
         return int(round(fair_value)) if fair_value is not None else None
 
+    # NEW: Mean Reversion Fair Value Calculation
+    def calculate_mean_reversion_fair_value(
+        self,
+        state: TradingState,
+        product_name: str,
+        window_size: int,
+        reversion_strength: float,
+    ) -> int | None:
+        """Calculates fair value based on mean reversion logic."""
+        _, _, current_mid_price = self._get_best_bid_ask_mid(state, product_name)
+        history = self.trader_data["sma_history"].get(
+            product_name, []
+        )  # Uses SMA history
+
+        if current_mid_price is None:
+            # If no current price, cannot calculate reversion signal
+            # Optionally, could return last SMA if history exists? Returning None is safer.
+            return None
+
+        # Update history (same as SMA calc)
+        history.append(current_mid_price)
+        while len(history) > window_size:
+            history.pop(0)
+        self.trader_data["sma_history"][product_name] = history
+
+        # Require minimum data points for stable mean
+        min_points = max(5, window_size // 2)  # Use a slightly stricter minimum
+        if len(history) < min_points:
+            # logger.print(f"WARN ({product_name}): Not enough history ({len(history)}/{min_points}) for Mean Reversion.")
+            return None  # Wait for more data
+
+        sma = sum(history) / len(history)
+        deviation = current_mid_price - sma
+
+        # Calculate fair value: predict price will move back towards SMA
+        # If current > sma, deviation > 0, fair_value < current (expect price to drop)
+        # If current < sma, deviation < 0, fair_value > current (expect price to rise)
+        fair_value = current_mid_price - (deviation * reversion_strength)
+        # logger.print(f"MR Calc ({product_name}): Mid={current_mid_price:.1f}, SMA={sma:.1f}, Dev={deviation:.1f}, FV={fair_value:.1f}")
+
+        return int(round(fair_value))
+
     def calculate_basket_theo_range(
         self, state: TradingState, basket_config: Dict
     ) -> Tuple[Optional[float], Optional[float]]:
@@ -419,7 +479,7 @@ class Trader:
             theoretical_ask += comp_qty * comp_ask
         return theoretical_bid, theoretical_ask
 
-    # MODIFIED: Initialize max_buy and max_sell
+    # --- Trading Logic Methods ---
     def market_take(
         self,
         state: TradingState,
@@ -427,70 +487,61 @@ class Trader:
         product_config: Dict,
         current_position: int,
     ) -> tuple[List[Order], int]:
-        """Executes market taking strategy (+EV trades and zero-EV position reduction)."""
+        # (Market Take logic unchanged)
         orders = []
+        max_buy = 0
+        max_sell = 0  # Initialize
         order_depth = state.order_depths.get(product_name)
         if not order_depth or product_config.get("fair_value") is None:
             return orders, current_position
-
         fair_value = product_config["fair_value"]
         position_limit = product_config["pos_limit"]
         position_reduction_threshold = product_config.get(
             "position_reduction_threshold", 0.5
         )
-
-        max_buy = 0  # Initialize max_buy
-        max_sell = 0  # Initialize max_sell
-
-        # Buy when price < fair value
         sell_orders_sorted = sorted(order_depth.sell_orders.items())
         for price, volume in sell_orders_sorted:
             if price < fair_value:
                 max_buy = min(abs(volume), position_limit - current_position)
-                if max_buy > 0:
-                    orders.append(Order(product_name, price, max_buy))
-                    current_position += max_buy
+            if max_buy > 0:
+                orders.append(Order(product_name, price, max_buy))
+                current_position += max_buy
             else:
                 break
-
-        # Sell when price > fair_value
         buy_orders_sorted = sorted(order_depth.buy_orders.items(), reverse=True)
         for price, volume in buy_orders_sorted:
             if price > fair_value:
                 max_sell = min(abs(volume), position_limit + current_position)
-                if max_sell > 0:
-                    orders.append(Order(product_name, price, -max_sell))
-                    current_position -= max_sell
+            if max_sell > 0:
+                orders.append(Order(product_name, price, -max_sell))
+                current_position -= max_sell
             else:
                 break
-
-        # Zero-EV trades to reduce position near limits
         if abs(current_position) > position_limit * position_reduction_threshold:
             if current_position > 0 and fair_value in order_depth.buy_orders:
                 available_vol = order_depth.buy_orders[fair_value]
-                max_sell = min(available_vol, current_position)  # Assign max_sell
+                max_sell = min(available_vol, current_position)
                 max_sell = min(
                     max_sell, position_limit + state.position.get(product_name, 0)
                 )
-                if max_sell > 0:  # Reference max_sell
-                    orders.append(Order(product_name, fair_value, -max_sell))
-                    current_position -= max_sell
+            if max_sell > 0:
+                orders.append(Order(product_name, fair_value, -max_sell))
+                current_position -= max_sell
             elif current_position < 0 and fair_value in order_depth.sell_orders:
                 available_vol = abs(order_depth.sell_orders[fair_value])
-                max_buy = min(available_vol, abs(current_position))  # Assign max_buy
+                max_buy = min(available_vol, abs(current_position))
                 max_buy = min(
                     max_buy, position_limit - state.position.get(product_name, 0)
                 )
-                if max_buy > 0:  # Reference max_buy (now guaranteed to be assigned)
-                    orders.append(Order(product_name, fair_value, max_buy))
-                    current_position += max_buy
-
+            if max_buy > 0:
+                orders.append(Order(product_name, fair_value, max_buy))
+                current_position += max_buy
         return orders, current_position
 
     def market_make(
         self, product_name: str, product_config: Dict, current_position: int
     ) -> List[Order]:
-        # (Market Make logic remains the same)
+        # (Market Make logic unchanged)
         orders = []
         if product_config.get("fair_value") is None:
             return orders
@@ -529,7 +580,7 @@ class Trader:
         theo_bid: float,
         theo_ask: float,
     ) -> tuple[List[Order], int]:
-        # (Basket Arbitrage logic remains the same - uses theo_bid/ask)
+        # (Basket Arbitrage logic unchanged - uses theo_bid/ask range)
         orders = []
         if theo_bid is None or theo_ask is None:
             return orders, current_position
@@ -573,6 +624,7 @@ class Trader:
             )
         return orders, current_position
 
+    # MODIFIED: Main run loop updated to handle mean_reversion fv_method
     def run(self, state: TradingState) -> tuple[dict[Symbol, list[Order]], int, str]:
         """Main trading function called by the exchange"""
         # logger.print(f"\n--- Timestamp: {state.timestamp} ---")
@@ -593,7 +645,7 @@ class Trader:
                     logger.print("WARN: traderData format invalid, using default.")
             except Exception as e:
                 logger.print(f"ERROR loading traderData: {e}. Using default state.")
-        for prod_conf in self.products:
+        for prod_conf in self.products:  # Ensure history keys exist
             name = prod_conf["name"]
             if (
                 prod_conf.get("sma_window")
@@ -622,26 +674,37 @@ class Trader:
             # --- Calculate Fair Value / Theoretical Range ---
             calculated_fv = None
             theo_bid, theo_ask = None, None
+            fv_method = product_config.get(
+                "fv_method", "sma"
+            )  # Default to SMA if not specified
 
             if product_type == "standard":
                 if product_name == ProductData.RAINFOREST_RESIN["name"]:
-                    calculated_fv = product_config["fair_value"]
-                elif product_config.get("sma_window"):
+                    calculated_fv = product_config["fair_value"]  # Fixed value
+                elif fv_method == "sma":
                     calculated_fv = self.calculate_sma_fair_value(
                         state, product_name, product_config["sma_window"]
                     )
-                elif product_config.get("wma_weights"):
+                elif fv_method == "wma":
                     calculated_fv = self.calculate_wma_fair_value(
                         state, product_name, product_config["wma_weights"]
                     )
+                # NEW: Handle mean reversion calculation
+                elif fv_method == "mean_reversion":
+                    calculated_fv = self.calculate_mean_reversion_fair_value(
+                        state,
+                        product_name,
+                        product_config["sma_window"],
+                        product_config["reversion_strength"],
+                    )
+
                 if calculated_fv is not None:
-                    product_config["fair_value"] = calculated_fv
+                    product_config["fair_value"] = calculated_fv  # Update config copy
             elif product_type == "basket":
                 theo_bid, theo_ask = self.calculate_basket_theo_range(
                     state, product_config
                 )
-                # Store in config copy for basket_arbitrage (optional, can pass directly)
-                product_config["theo_bid"] = theo_bid
+                product_config["theo_bid"] = theo_bid  # Store for basket_arbitrage
                 product_config["theo_ask"] = theo_ask
 
             # --- Apply Strategy ---
@@ -649,6 +712,7 @@ class Trader:
             product_orders = []
 
             if product_type == "standard":
+                # Check if fair value was successfully calculated for standard products
                 if calculated_fv is not None:
                     take_orders, pos_after_take = self.market_take(
                         state, product_name, product_config, current_pos
@@ -659,10 +723,11 @@ class Trader:
                     )
                     product_orders.extend(make_orders)
                 else:
-                    # logger.print(f"WARN ({product_name}): Skipping standard trading, failed FV calc.")
-                    pass
+                    logger.print(
+                        f"WARN ({product_name}): Skipping standard trading, failed FV calc."
+                    )
             elif product_type == "basket":
-                # Retrieve calculated theo bid/ask
+                # Check if theoretical range was successfully calculated
                 theo_bid_calc = product_config.get("theo_bid")
                 theo_ask_calc = product_config.get("theo_ask")
                 if theo_bid_calc is not None and theo_ask_calc is not None:
@@ -676,11 +741,13 @@ class Trader:
                     )
                     product_orders.extend(arb_orders)
                 else:
-                    # logger.print(f"WARN ({product_name}): Skipping basket trading, failed theo range calc.")
-                    pass
+                    logger.print(
+                        f"WARN ({product_name}): Skipping basket trading, failed theo range calc."
+                    )
 
             result[product_name] = product_orders
 
+        # --- Prepare Return Values ---
         conversions = 0
         trader_data_out = "{}"
         try:
