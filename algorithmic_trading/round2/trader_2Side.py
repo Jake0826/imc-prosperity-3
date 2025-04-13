@@ -283,8 +283,9 @@ class Trader:
             ProductData.PICNIC_BASKET1,
             ProductData.PICNIC_BASKET2,
         ]
-        self.trader_data = {"sma_history": {}, "wma_history": {}}
+        self.trader_data = {"sma_history": {}, "wma_history": {}}#, "squid_ink_history": []}
         self.resin_window = deque(maxlen=10)
+        self.kelp_window = deque(maxlen=10)
 
         for product_config in self.products:
             name = product_config["name"]
@@ -416,7 +417,7 @@ class Trader:
 
         return int(round(fair_value))
 
-    def resin_market_make(
+    def old_market_make(
         self,
         state: TradingState,
         product_name: str,
@@ -433,20 +434,31 @@ class Trader:
         position_limit = product_config["pos_limit"]
 
         # Initialize window if not exists
-        if not hasattr(self, 'resin_window'):
-            self.resin_window = deque(maxlen=10)
+        window = None
+        if product_name == ProductData.RAINFOREST_RESIN["name"]:
+            if not hasattr(self, 'resin_window'):
+                window = deque(maxlen=10)
+            else:
+                window = self.resin_window
+        elif product_name == ProductData.KELP["name"]:
+            if not hasattr(self, 'kelp_window'):
+                window = deque(maxlen=10)
+            else:
+                window = self.kelp_window
+        else:
+            return orders, current_position
 
         # Update position tracking window
-        self.resin_window.append(abs(current_position)
+        window.append(abs(current_position)
                                  >= position_limit * 0.95)
 
         # Determine liquidation flags
         soft_liquidate = False
         hard_liquidate = False
-        if len(self.resin_window) == 10:  # Full window
-            limit_hits = sum(self.resin_window)
+        if len(window) == 10:  # Full window
+            limit_hits = sum(window)
             # Soft liquidate if limit hit often recently AND currently at limit
-            soft_liquidate = limit_hits >= 5 and self.resin_window[-1]
+            soft_liquidate = limit_hits >= 5 and window[-1]
             # Hard liquidate if limit hit consistently
             hard_liquidate = limit_hits == 10
 
@@ -790,12 +802,12 @@ class Trader:
 
             if product_type == "standard":
                 if calculated_fv is not None:
-                    if product_name == ProductData.RAINFOREST_RESIN["name"]:
-                        resin_orders = self.resin_market_make(
+                    if product_name == ProductData.RAINFOREST_RESIN["name"] or product_name == ProductData.KELP["name"]:
+                        new_orders = self.old_market_make(
                             state, product_name, product_config, current_positions.get(
                                 product_name, 0)
                         )
-                        product_orders.extend(resin_orders)
+                        product_orders.extend(new_orders)
                     else:
                         take_orders, pos_after_take = self.market_take(
                             state, product_name, product_config, current_pos
