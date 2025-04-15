@@ -323,7 +323,7 @@ class ProductData:
         "name": "VOLCANIC_ROCK_VOUCHER_9500",
         "type": "option",
         "pos_limit": 200,
-        "expiry": 5/252, #5 days in trading days, 252 trading days in a year
+        "expiry": 5/252,  # 5 days in trading days, 252 trading days in a year
     }
     VOLCANIC_ROCK_VOUCHER_9750 = {
         "name": "VOLCANIC_ROCK_VOUCHER_9750",
@@ -356,6 +356,8 @@ class ProductData:
     }
 
 # --- Trader Class ---
+
+
 class Trader:
     """Main trading class implementing strategies based on product config"""
 
@@ -365,11 +367,11 @@ class Trader:
             ProductData.RAINFOREST_RESIN,
             ProductData.KELP,
             ProductData.SQUID_INK,
-            #ProductData.CROISSANTS,
-            #ProductData.JAMS,
-            #ProductData.DJEMBES,
             ProductData.PICNIC_BASKET1,
             ProductData.PICNIC_BASKET2,
+            ProductData.CROISSANTS,
+            ProductData.JAMS,
+            ProductData.DJEMBES
         ]
         self.trader_data = {"sma_history": {},
                             "wma_history": {}, "squid_ink_history": []}
@@ -810,7 +812,8 @@ class Trader:
     ) -> tuple[List[Order], int]:
         # (Basket Arbitrage logic unchanged - uses theo_bid/ask range)
         theo_bid, theo_ask = self.calculate_basket_theo_range(
-            state, product_config)
+            state, product_config
+        )
         orders = []
         if theo_bid is None or theo_ask is None:
             return orders, current_position
@@ -858,62 +861,99 @@ class Trader:
     def basket_good_arbitrage(
         self,
         state: TradingState,
-        product_name: str,
-        product_config: Dict,
         current_position: int,
+        basket1_pos: int,
+        basket2_pos: int,
+        croissant_pos: int,
+        jams_pos: int,
+        djembes_pos: int,
     ) -> tuple[List[Order], int]:
         """Arbitrage strategy for basket goods like PICNIC_BASKET1."""
         orders = []
-        components = {"CROISSANTS": 10, "JAMS": 5, "DJEMBES": 1}
 
-        if not components:
-            return orders, current_position
+        # Get basket configurations with position limits
+        basket1_config = {
+            "name": "PICNIC_BASKET1",
+            "components": {"CROISSANTS": 6, "JAMS": 3, "DJEMBES": 1},
+            "pos_limit": 60
+        }
+        basket2_config = {
+            "name": "PICNIC_BASKET2",
+            "components": {"CROISSANTS": 4, "JAMS": 2},
+            "pos_limit": 100
+        }
 
-        # Calculate theoretical value of the basket
-        theoretical_value = 0
-        for comp_sym, comp_qty in components.items():
-            comp_bid, comp_ask = self._get_highest_volume_bid_ask(
-                state, comp_sym)
-            if comp_bid is None or comp_ask is None:
-                return orders, current_position
-            theoretical_value += comp_qty * ((comp_bid + comp_ask) / 2)
+        # Component position limits
+        component_limits = {
+            "CROISSANTS": 250,
+            "JAMS": 350,
+            "DJEMBES": 60
+        }
 
-        # Get basket order book
-        basket_depth = state.order_depths.get(product_name)
-        if not basket_depth or not basket_depth.buy_orders or not basket_depth.sell_orders:
-            return orders, current_position
+        # Calculate total component needs
+        total_component_needs = {}
+        for comp, qty in basket1_config["components"].items():
+            total_component_needs[comp] = -qty * basket1_pos
+        for comp, qty in basket2_config["components"].items():
+            total_component_needs[comp] -= qty * basket2_pos
 
-        # Get best bid/ask for basket
-        best_basket_bid = max(basket_depth.buy_orders.keys())
-        best_basket_ask = min(basket_depth.sell_orders.keys())
 
-        position_limit = product_config["pos_limit"]
-        arb_threshold = 80#product_config["arb_threshold"]
-        allowed_buy = position_limit - current_position
-        allowed_sell = position_limit + current_position
+        # Get current positions of all components
+        component_positions = {
+            "CROISSANTS": croissant_pos,
+            "JAMS": jams_pos,
+            "DJEMBES": djembes_pos
+        }
 
-        # Check for arbitrage opportunities
-        if best_basket_ask < theoretical_value - arb_threshold:
-            # Basket is underpriced - buy basket and sell components
-            if allowed_buy > 0:
-                buy_volume = abs(basket_depth.sell_orders[best_basket_ask])
-                qty_to_buy = min(buy_volume, allowed_buy)
-                orders.append(
-                    Order(product_name, int(best_basket_ask), qty_to_buy))
-                logger.print(
-                    f"ARB BUY {product_name}: {qty_to_buy} @ {best_basket_ask} (Theo: {theoretical_value:.2f}, Thr: {arb_threshold})")
-                current_position += qty_to_buy
+        # Calculate position differences
+        position_diffs = {}
+        for comp, need in total_component_needs.items():
+            current_pos = component_positions[comp]
+            pos_limit = component_limits[comp]
 
-        elif best_basket_bid > theoretical_value + arb_threshold:
-            # Basket is overpriced - sell basket and buy components
-            if allowed_sell > 0:
-                sell_volume = abs(basket_depth.buy_orders[best_basket_bid])
-                qty_to_sell = min(sell_volume, allowed_sell)
-                orders.append(Order(product_name, int(
-                    best_basket_bid), -qty_to_sell))
-                logger.print(
-                    f"ARB SELL {product_name}: {qty_to_sell} @ {best_basket_bid} (Theo: {theoretical_value:.2f}, Thr: {arb_threshold})")
-                current_position -= qty_to_sell
+            # Calculate how much we can actually adjust
+            if need > 0:  # Need to buy
+                max_adjust = pos_limit - current_pos
+                position_diffs[comp] = min(need, max_adjust)
+            else:  # Need to sell
+                max_adjust = pos_limit + current_pos
+                position_diffs[comp] = max(need, -max_adjust)
+
+        # Process each component
+        for comp, diff in position_diffs.items():
+            if diff == 0:
+                continue
+
+            comp_depth = state.order_depths.get(comp)
+            if not comp_depth:
+                continue
+
+            if diff > 0:  # Need to buy components
+                # Sort sell orders by price (ascending)
+                sell_orders = sorted(comp_depth.sell_orders.items())
+                remaining_qty = diff
+
+                for price, volume in sell_orders:
+                    if remaining_qty <= 0:
+                        break
+
+                    qty_to_buy = min(remaining_qty, abs(volume))
+                    orders.append(Order(comp, int(price), qty_to_buy))
+                    remaining_qty -= qty_to_buy
+
+            else:  # Need to sell components
+                # Sort buy orders by price (descending)
+                buy_orders = sorted(
+                    comp_depth.buy_orders.items(), reverse=True)
+                remaining_qty = abs(diff)
+
+                for price, volume in buy_orders:
+                    if remaining_qty <= 0:
+                        break
+
+                    qty_to_sell = min(remaining_qty, abs(volume))
+                    orders.append(Order(comp, int(price), -qty_to_sell))
+                    remaining_qty -= qty_to_sell
 
         return orders, current_position
 
@@ -1054,13 +1094,23 @@ class Trader:
                     logger.print(
                         f"WARN ({product_name}): Skipping basket trading, failed theo range calc."
                     )
-            
-            elif product_type == "basket_good":
+
+            #So right I check for JAM because the one loop does logic for all symbls inside the basket
+            elif product_name == ProductData.JAMS["name"]:
+                # Get total basket orders and current position
+                # based on basket1 and basket2 orders and current position find how many compoents i need to buy or sell to remain neutral
+                #
                 arb_orders, _ = self.basket_good_arbitrage(
-                    state, product_name, product_config, current_pos
+                    state, 
+                    current_pos,
+                    current_positions.get("PICNIC_BASKET1", 0),
+                    current_positions.get("PICNIC_BASKET2", 0),
+                    current_positions.get("CROISSANTS", 0),
+                    current_positions.get("JAMS", 0),
+                    current_positions.get("DJEMBES", 0),
                 )
                 product_orders.extend(arb_orders)
-            
+
             result[product_name] = product_orders
 
         # --- Prepare Return Values ---
