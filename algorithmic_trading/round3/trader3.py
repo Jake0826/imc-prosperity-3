@@ -319,6 +319,41 @@ class ProductData:
         "arb_threshold": 40,
     }
 
+    VOLCANIC_ROCK_VOUCHER_9500 = {
+        "name": "VOLCANIC_ROCK_VOUCHER_9500",
+        "type": "option",
+        "pos_limit": 200,
+        "expiry": 5/252, #5 days in trading days, 252 trading days in a year
+    }
+    VOLCANIC_ROCK_VOUCHER_9750 = {
+        "name": "VOLCANIC_ROCK_VOUCHER_9750",
+        "type": "option",
+        "pos_limit": 200,
+        "expiry": 5/252,
+    }
+    VOLCANIC_ROCK_VOUCHER_10000 = {
+        "name": "VOLCANIC_ROCK_VOUCHER_10000",
+        "type": "option",
+        "pos_limit": 200,
+        "expiry": 5/252,
+    }
+    VOLCANIC_ROCK_VOUCHER_10250 = {
+        "name": "VOLCANIC_ROCK_VOUCHER_10250",
+        "type": "option",
+        "pos_limit": 200,
+        "expiry": 5/252,
+    }
+    VOLCANIC_ROCK_VOUCHER_10500 = {
+        "name": "VOLCANIC_ROCK_VOUCHER_10500",
+        "type": "option",
+        "pos_limit": 200,
+        "expiry": 5/252,
+    }
+    VOLCANIC_ROCK = {
+        "name": "VOLCANIC_ROCK",
+        "type": "VOLCANIC_ROCK",
+        "pos_limit": 400,
+    }
 
 # --- Trader Class ---
 class Trader:
