@@ -310,7 +310,7 @@ class ProductData:
         "type": "basket",
         "pos_limit": 60,
         "components": {"CROISSANTS": 6, "JAMS": 3, "DJEMBES": 1},
-        "arb_threshold": 40,
+        "arb_threshold": 50,
     }
     # TODO i feel like the arb threshold should be lower for this basket since less components but 40
     # seems to work well
@@ -319,7 +319,7 @@ class ProductData:
         "type": "basket",
         "pos_limit": 100,
         "components": {"CROISSANTS": 4, "JAMS": 2},
-        "arb_threshold": 40,
+        "arb_threshold": 50,
     }
 
     VOLCANIC_ROCK_VOUCHER_9500 = {
@@ -734,15 +734,15 @@ class Trader:
     def __init__(self):
         """Initialize the trader"""
         self.products = [
-            # ProductData.RAINFOREST_RESIN,
-            # ProductData.KELP,
-            # ProductData.SQUID_INK,
-            # ProductData.PICNIC_BASKET1,
-            # ProductData.PICNIC_BASKET2,
-            # # Good of baskets need to go after bsket due to the fact that i dont know how to code
-            # ProductData.CROISSANTS,
-            # ProductData.JAMS,
-            # ProductData.DJEMBES,
+            ProductData.RAINFOREST_RESIN,
+            ProductData.KELP,
+            ProductData.SQUID_INK,
+            ProductData.PICNIC_BASKET1,
+            #ProductData.PICNIC_BASKET2,
+            # Good of baskets need to go after bsket due to the fact that i dont know how to code
+            ProductData.CROISSANTS,
+            ProductData.JAMS,
+            ProductData.DJEMBES,
             ProductData.VOLCANIC_ROCK_VOUCHER_9500,
             ProductData.VOLCANIC_ROCK_VOUCHER_9750,
             ProductData.VOLCANIC_ROCK_VOUCHER_10000,
