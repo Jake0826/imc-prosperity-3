@@ -328,7 +328,7 @@ class ProductData:
         "fair_value": None,
         "pos_limit": 200,
         "position_reduction_threshold": 1,
-         "base_edge": 2,
+        "base_edge": 2,
         "extreme_edge": 4,
         "zero_edge": 0,
         "expiry": 4/252,  # 5 days in trading days, 252 trading days in a year
@@ -722,7 +722,8 @@ class OptionsTrading:
                 orders.append(Order("VOLCANIC_ROCK", price, -quantity))
                 position_diff += quantity
 
-        logger.print(f"Delta Hedge: Total Delta={total_delta:.2f}, Current Position={self.underlying_position}, Target={target_position}, Orders={len(orders)}")
+        logger.print(
+            f"Delta Hedge: Total Delta={total_delta:.2f}, Current Position={self.underlying_position}, Target={target_position}, Orders={len(orders)}")
         return orders
 
 # --- Trader Class ---
@@ -738,7 +739,7 @@ class Trader:
             ProductData.KELP,
             ProductData.SQUID_INK,
             ProductData.PICNIC_BASKET1,
-            #ProductData.PICNIC_BASKET2,
+            ProductData.PICNIC_BASKET2,
             # Good of baskets need to go after bsket due to the fact that i dont know how to code
             ProductData.CROISSANTS,
             ProductData.JAMS,
@@ -1252,6 +1253,7 @@ class Trader:
             )
         return orders, current_position
 
+
     def basket_good_arbitrage(
         self,
         state: TradingState,
@@ -1303,14 +1305,16 @@ class Trader:
         for comp, need in total_component_needs.items():
             current_pos = component_positions[comp]
             pos_limit = component_limits[comp]
-
+            
             # Calculate how much we can actually adjust
             if need > 0:  # Need to buy
+                # Can't buy more than remaining position limit
                 max_adjust = pos_limit - current_pos
                 position_diffs[comp] = min(need, max_adjust)
             else:  # Need to sell
-                max_adjust = pos_limit + current_pos
-                position_diffs[comp] = max(need, -max_adjust)
+                # Can't sell more than what we have (plus allowed short)
+                max_adjust = current_pos + pos_limit  # How much we can sell in total
+                position_diffs[comp] = max(need, -max_adjust)  # Negative values represent selling
 
         # Process each component
         for comp, diff in position_diffs.items():
@@ -1331,7 +1335,7 @@ class Trader:
                         break
 
                     qty_to_buy = min(remaining_qty, abs(volume))
-                    orders.append(Order(comp, int(price) + 1, qty_to_buy))
+                    orders.append(Order(comp, int(price), qty_to_buy))  # Use actual price, not price+1
                     remaining_qty -= qty_to_buy
 
             else:  # Need to sell components
@@ -1345,10 +1349,11 @@ class Trader:
                         break
 
                     qty_to_sell = min(remaining_qty, abs(volume))
-                    orders.append(Order(comp, int(price) - 1, -qty_to_sell))
+                    orders.append(Order(comp, int(price), -qty_to_sell))  # Use actual price, not price-1
                     remaining_qty -= qty_to_sell
 
         return orders, current_position
+
 
     # MODIFIED: Main run loop updated to handle mean_reversion fv_method
 
@@ -1468,7 +1473,7 @@ class Trader:
                     logger.print(
                         f"WARN ({product_name}): Skipping standard trading, failed FV calc."
                     )
-            elif product_type == "basket":
+            elif product_name == ProductData.PICNIC_BASKET2["name"]:# or product_name == ProductData.PICNIC_BASKET1["name"]: #product_type == "basket":
 
                 # Check if theoretical range was successfully calculated
                 theo_bid_calc = product_config.get("theo_bid")
@@ -1489,7 +1494,7 @@ class Trader:
                     )
 
             # So right I check for JAM because the one loop does logic for all symbls inside the basket
-            elif product_name == ProductData.JAMS["name"]:
+            elif product_name == ProductData.DJEMBES["name"]:
                 # Get total basket orders and current position
                 # based on basket1 and basket2 orders and current position find how many compoents i need to buy or sell to remain neutral
                 #
@@ -1502,8 +1507,14 @@ class Trader:
                     current_positions.get("JAMS", 0),
                     current_positions.get("DJEMBES", 0),
                 )
-                #print(arb_orders)
-                product_orders.extend(arb_orders)
+                for order in arb_orders:
+                    if order.symbol not in result:
+                        result[order.symbol] = []
+                    result[order.symbol].append(order)
+
+                # Add empty list for JAMS if no orders were generated
+                if product_name not in result:
+                    result[product_name] = []
             elif product_type == "option":
                 # Handle option trading using IV mean reversion
                 if product_name.startswith("VOLCANIC_ROCK_VOUCHER_"):
@@ -1515,18 +1526,19 @@ class Trader:
                         option_orders, pos_after_take = self.market_take(
                             state, product_name, product_config, current_pos
                         )
-                        #print(option_orders)
+                        # print(option_orders)
                         product_orders.extend(option_orders)
                         make_orders = self.market_make(
-                             product_name, product_config, pos_after_take
-                         )
+                            product_name, product_config, pos_after_take
+                        )
                         product_orders.extend(make_orders)
             elif product_type == "VOLCANIC_ROCK":
                 # Generate delta hedging orders
                 hedge_orders = self.options_trading.delta_hedge(state)
                 product_orders.extend(hedge_orders)
 
-            result[product_name] = product_orders
+            if product_name != ProductData.JAMS["name"]:
+                result[product_name] = product_orders
 
         # --- Prepare Return Values ---
         conversions = 0
@@ -1537,6 +1549,7 @@ class Trader:
             )
         except Exception as e:
             logger.print(f"ERROR encoding traderData: {e}.")
-
+        
+        print(result)
         logger.flush(state, result, conversions, trader_data_out)
         return result, conversions, trader_data_out
