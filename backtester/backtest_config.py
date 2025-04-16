@@ -44,13 +44,31 @@ class BacktestConfig:
         self.round = round_number
 
         self.file_paths = {
-            "prices": "data/imc_prosperity_3/round-2-island-data-bottle/prices_round_2_day_0.csv",
-            "trades": "data/imc_prosperity_3/round-2-island-data-bottle/trades_round_2_day_0.csv",
+            "prices": "data/imc_prosperity_3/round-3-island-data-bottle/prices_round_3_day_2.csv",
+            "trades": "data/imc_prosperity_3/round-3-island-data-bottle/trades_round_3_day_2.csv",
         }
 
-        self.trader_import = (
-            "from algorithmic_trading.round2.trader3_combo import Trader"
-        )
+        self.trader_import = "from algorithmic_trading.round3.trader4 import Trader"
+
+        # --- UPDATED Section ---
+        # Define ALL products and limits for Round 3
+        self.tickers = [
+            # Previous Rounds
+            "RAINFOREST_RESIN",
+            "KELP",
+            "SQUID_INK",
+            "CROISSANTS",
+            "JAMS",
+            "DJEMBES",
+            "PICNIC_BASKET1",
+            "PICNIC_BASKET2",
+            "VOLCANIC_ROCK",
+            "VOLCANIC_ROCK_VOUCHER_9500",
+            "VOLCANIC_ROCK_VOUCHER_9750",
+            "VOLCANIC_ROCK_VOUCHER_10000",
+            "VOLCANIC_ROCK_VOUCHER_10250",
+            "VOLCANIC_ROCK_VOUCHER_10500",
+        ]
 
         self.position_limits = {
             "RAINFOREST_RESIN": 50,
@@ -61,17 +79,14 @@ class BacktestConfig:
             "DJEMBES": 60,
             "PICNIC_BASKET1": 60,
             "PICNIC_BASKET2": 100,
+            "VOLCANIC_ROCK": 400,
+            "VOLCANIC_ROCK_VOUCHER_9500": 200,
+            "VOLCANIC_ROCK_VOUCHER_9750": 200,
+            "VOLCANIC_ROCK_VOUCHER_10000": 200,
+            "VOLCANIC_ROCK_VOUCHER_10250": 200,
+            "VOLCANIC_ROCK_VOUCHER_10500": 200,
         }
-        self.submission_id = "YOU"
 
-        self.tickers = [
-            "RAINFOREST_RESIN",
-            "KELP",
-            "SQUID_INK",
-            "CROISSANTS",
-            "JAMS",
-            "DJEMBES",
-            "PICNIC_BASKET1",
-            "PICNIC_BASKET2",
-        ]
+        self.submission_id = "YOU"  # Submission ID used in backtest logs
+
         self.initial_positions = {symbol: 0 for symbol in self.tickers}
