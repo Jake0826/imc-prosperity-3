@@ -1,8 +1,8 @@
-from scipy.optimize import curve_fit
 import numpy as np
 from typing import Dict, List, Tuple
 import json
 from typing import Dict, List, Any, Optional, Tuple
+import pandas as pd
 
 # Removed TypeAlias for broader compatibility if needed
 # from typing import TypeAlias
@@ -328,15 +328,21 @@ class ProductData:
         "fair_value": None,
         "pos_limit": 200,
         "position_reduction_threshold": 1,
-        "expiry": 5/252,  # 5 days in trading days, 252 trading days in a year
+         "base_edge": 2,
+        "extreme_edge": 4,
+        "zero_edge": 0,
+        "expiry": 6/252,  # 5 days in trading days, 252 trading days in a year
     }
     VOLCANIC_ROCK_VOUCHER_9750 = {
         "name": "VOLCANIC_ROCK_VOUCHER_9750",
         "type": "option",
         "pos_limit": 200,
+        "base_edge": 2,
+        "extreme_edge": 4,
+        "zero_edge": 0,
         "position_reduction_threshold": 1,
         "fair_value": None,
-        "expiry": 5/252,
+        "expiry": 6/252,
     }
     VOLCANIC_ROCK_VOUCHER_10000 = {
         "name": "VOLCANIC_ROCK_VOUCHER_10000",
@@ -344,6 +350,9 @@ class ProductData:
         "fair_value": None,
         "pos_limit": 200,
         "position_reduction_threshold": 1,
+        "base_edge": 2,
+        "extreme_edge": 4,
+        "zero_edge": 0,
         "expiry": 5/252,
     }
     VOLCANIC_ROCK_VOUCHER_10250 = {
@@ -352,7 +361,10 @@ class ProductData:
         "fair_value": None,
         "pos_limit": 200,
         "position_reduction_threshold": 1,
-        "expiry": 5/252,
+        "base_edge": 2,
+        "extreme_edge": 4,
+        "zero_edge": 0,
+        "expiry": 4/252,
     }
     VOLCANIC_ROCK_VOUCHER_10500 = {
         "name": "VOLCANIC_ROCK_VOUCHER_10500",
@@ -360,7 +372,10 @@ class ProductData:
         "fair_value": None,
         "pos_limit": 200,
         "position_reduction_threshold": 1,
-        "expiry": 5/252,
+        "base_edge": 1,
+        "extreme_edge": 2,
+        "zero_edge": 0,
+        "expiry": 4/252,
     }
     VOLCANIC_ROCK = {
         "name": "VOLCANIC_ROCK",
@@ -381,7 +396,7 @@ class OptionsTrading:
         # For volatility curve fitting
         # List of (moneyness, iv) pairs for curve fitting
         self.moneyness_iv_pairs = []
-        self.max_curve_points = 50  # Maximum number of points to keep for curve fitting
+        self.max_curve_points = 10  # Maximum number of points to keep for curve fitting
         self.vol_curve_params = None  # Parameters for the fitted volatility curve
         # History of base IVs (at-the-money)
         self.base_iv_history = deque(maxlen=20)
@@ -473,7 +488,7 @@ class OptionsTrading:
         """Calculate moneyness as per the hint: m_t = log(K/S)/sqrt(TTE)"""
         return math.log(K/S) / math.sqrt(TTE)
 
-    def update_vol_curve(self, moneyness, iv):
+    def update_vol_curve(self, moneyness: float, iv: float):
         """Add a new point to the volatility curve data and refit the curve"""
         # Add new point
         self.moneyness_iv_pairs.append((moneyness, iv))
@@ -485,25 +500,36 @@ class OptionsTrading:
         # Fit curve if we have enough points
         if len(self.moneyness_iv_pairs) >= 3:
             try:
-                x = np.array([m for m, _ in self.moneyness_iv_pairs])
-                y = np.array([v for _, v in self.moneyness_iv_pairs])
+                # Convert to pandas DataFrame for easier manipulation
+                df = pd.DataFrame(self.moneyness_iv_pairs,
+                                  columns=['moneyness', 'iv'])
 
-                # Initial guess for parameters
-                p0 = [0.2, 0, 0.1]  # [a, b, c]
+                # Create polynomial features
+                df['moneyness_squared'] = df['moneyness'] ** 2
 
-                # Fit parabolic curve
-                params, _ = curve_fit(self.vol_curve_function, x, y, p0=p0)
-                self.vol_curve_params = params
+                # Fit linear regression (equivalent to polynomial fit)
+                X = df[['moneyness', 'moneyness_squared']]
+                y = df['iv']
+
+                # Add constant term
+                X = np.column_stack([np.ones(len(X)), X])
+
+                # Solve normal equations
+                beta = np.linalg.inv(X.T @ X) @ X.T @ y
+
+                # Extract coefficients
+                a, b, c = beta[0], beta[1], beta[2]
+                self.vol_curve_params = (a, b, c)
 
                 # Update base IV (at-the-money, m=0)
-                base_iv = self.vol_curve_params[0]  # a + b*0 + c*0^2 = a
+                base_iv = a  # a + b*0 + c*0^2 = a
                 self.base_iv_history.append(base_iv)
 
-                print(
-                    f"Fitted volatility curve: IV = {params[0]:.4f} + {params[1]:.4f}*m + {params[2]:.4f}*m^2")
-                print(f"Base IV (ATM): {base_iv:.4f}")
+                logger.print(
+                    f"Fitted volatility curve: IV = {a:.4f} + {b:.4f}*m + {c:.4f}*m^2")
+                logger.print(f"Base IV (ATM): {base_iv:.4f}")
             except Exception as e:
-                print(f"Error fitting volatility curve: {e}")
+                logger.print(f"Error fitting volatility curve: {e}")
 
     def get_iv_from_curve(self, moneyness):
         """Get implied volatility from the fitted curve for a given moneyness"""
@@ -696,8 +722,7 @@ class OptionsTrading:
                 orders.append(Order("VOLCANIC_ROCK", price, -quantity))
                 position_diff += quantity
 
-        print(
-            f"Delta Hedge: Total Delta={total_delta:.2f}, Current Position={self.underlying_position}, Target={target_position}, Orders={len(orders)}")
+        logger.print(f"Delta Hedge: Total Delta={total_delta:.2f}, Current Position={self.underlying_position}, Target={target_position}, Orders={len(orders)}")
         return orders
 
 # --- Trader Class ---
@@ -709,15 +734,15 @@ class Trader:
     def __init__(self):
         """Initialize the trader"""
         self.products = [
-            ProductData.RAINFOREST_RESIN,
-            ProductData.KELP,
-            ProductData.SQUID_INK,
-            ProductData.PICNIC_BASKET1,
-            ProductData.PICNIC_BASKET2,
-            # Good of baskets need to go after bsket due to the fact that i dont know how to code
-            ProductData.CROISSANTS,
-            ProductData.JAMS,
-            ProductData.DJEMBES,
+            # ProductData.RAINFOREST_RESIN,
+            # ProductData.KELP,
+            # ProductData.SQUID_INK,
+            # ProductData.PICNIC_BASKET1,
+            # ProductData.PICNIC_BASKET2,
+            # # Good of baskets need to go after bsket due to the fact that i dont know how to code
+            # ProductData.CROISSANTS,
+            # ProductData.JAMS,
+            # ProductData.DJEMBES,
             ProductData.VOLCANIC_ROCK_VOUCHER_9500,
             ProductData.VOLCANIC_ROCK_VOUCHER_9750,
             ProductData.VOLCANIC_ROCK_VOUCHER_10000,
@@ -728,6 +753,12 @@ class Trader:
         self.trader_data = {"sma_history": {},
                             "wma_history": {}, "squid_ink_history": []}
         self.resin_window = deque(maxlen=10)
+        self.kelp_window = deque(maxlen=10)
+        self.volcanic_9500_window = deque(maxlen=10)
+        self.volcanic_9750_window = deque(maxlen=10)
+        self.volcanic_10000_window = deque(maxlen=10)
+        self.volcanic_10250_window = deque(maxlen=10)
+        self.volcanic_10500_window = deque(maxlen=10)
         self.options_trading = OptionsTrading()  # Initialize options trading
 
         for product_config in self.products:
@@ -896,6 +927,15 @@ class Trader:
                 window = deque(maxlen=10)
             else:
                 window = self.kelp_window
+        elif product_name == ProductData.VOLCANIC_ROCK_VOUCHER_9500["name"]:
+            window = self.volcanic_9500_window
+        elif product_name == ProductData.VOLCANIC_ROCK_VOUCHER_9750["name"]:
+            window = self.volcanic_9750_window
+        elif product_name == ProductData.VOLCANIC_ROCK_VOUCHER_10000["name"]:
+            window = self.volcanic_10000_window
+        elif product_name == ProductData.VOLCANIC_ROCK_VOUCHER_10250["name"]:
+            window = self.volcanic_10250_window
+
         else:
             return orders, current_position
 
@@ -1470,14 +1510,16 @@ class Trader:
                         state, product_name, product_config, current_pos
                     )
                     if product_config["fair_value"] is not None:
-                        take_orders, pos_after_take = self.market_take(
+                        # Use market_take for options instead of old_market_make
+                        option_orders, pos_after_take = self.market_take(
                             state, product_name, product_config, current_pos
                         )
-                        product_orders.extend(take_orders)
-                        # make_orders = self.market_make(
-                        #      product_name, product_config, pos_after_take
-                        # )
-                        # product_orders.extend(make_orders)
+                        print(option_orders)
+                        product_orders.extend(option_orders)
+                        make_orders = self.market_make(
+                             product_name, product_config, pos_after_take
+                         )
+                        product_orders.extend(make_orders)
             elif product_type == "VOLCANIC_ROCK":
                 # Generate delta hedging orders
                 hedge_orders = self.options_trading.delta_hedge(state)
