@@ -48,7 +48,7 @@ class BacktestConfig:
             "trades": "data/imc_prosperity_3/round-3-island-data-bottle/trades_round_3_day_2.csv",
         }
 
-        self.trader_import = "from algorithmic_trading.round3.trader4 import Trader"
+        self.trader_import = "from algorithmic_trading.round3.trader3_modified import Trader"
 
         # --- UPDATED Section ---
         # Define ALL products and limits for Round 3
