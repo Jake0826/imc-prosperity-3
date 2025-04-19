@@ -9,6 +9,7 @@ from collections import deque
 import math
 from statistics import NormalDist
 import pandas as pd
+
 # Removed jsonpickle as we are using json
 # import numpy as np # Not used currently
 
@@ -92,8 +93,7 @@ class Logger:
         position = getattr(state, "position", {})
         observations = getattr(state, "observations", None)
         obs_data = (
-            self.compress_observations(
-                observations) if observations else [{}, {}]
+            self.compress_observations(observations) if observations else [{}, {}]
         )
         return [
             ts,
@@ -146,8 +146,7 @@ class Logger:
     def compress_observations(self, observations: Observation) -> list[Any]:
         plain_obs = getattr(observations, "plainValueObservations", {})
         conv_obs_compressed = {}
-        conversion_observations = getattr(
-            observations, "conversionObservations", {})
+        conversion_observations = getattr(observations, "conversionObservations", {})
         if conversion_observations:
             for product, observation in conversion_observations.items():
                 if observation:
@@ -329,7 +328,7 @@ class ProductData:
         "base_edge": 2,
         "extreme_edge": 4,
         "zero_edge": 0,
-        "expiry": 3/252,  # 5 days in trading days, 252 trading days in a year
+        "expiry": 3 / 252,  # 5 days in trading days, 252 trading days in a year
     }
     VOLCANIC_ROCK_VOUCHER_9750 = {
         "name": "VOLCANIC_ROCK_VOUCHER_9750",
@@ -340,7 +339,7 @@ class ProductData:
         "zero_edge": 0,
         "position_reduction_threshold": 1,
         "fair_value": None,
-        "expiry": 3/252,
+        "expiry": 3 / 252,
     }
     VOLCANIC_ROCK_VOUCHER_10000 = {
         "name": "VOLCANIC_ROCK_VOUCHER_10000",
@@ -351,7 +350,7 @@ class ProductData:
         "base_edge": 2,
         "extreme_edge": 4,
         "zero_edge": 0,
-        "expiry": 3/252,
+        "expiry": 3 / 252,
     }
     VOLCANIC_ROCK_VOUCHER_10250 = {
         "name": "VOLCANIC_ROCK_VOUCHER_10250",
@@ -362,7 +361,7 @@ class ProductData:
         "base_edge": 2,
         "extreme_edge": 4,
         "zero_edge": 0,
-        "expiry": 3/252,
+        "expiry": 3 / 252,
     }
     VOLCANIC_ROCK_VOUCHER_10500 = {
         "name": "VOLCANIC_ROCK_VOUCHER_10500",
@@ -373,13 +372,13 @@ class ProductData:
         "base_edge": 1,
         "extreme_edge": 2,
         "zero_edge": 0,
-        "expiry": 3/252,
+        "expiry": 3 / 252,
     }
     VOLCANIC_ROCK = {
         "name": "VOLCANIC_ROCK",
         "type": "VOLCANIC_ROCK",
         "pos_limit": 400,
-        "expiry": 3/252,
+        "expiry": 3 / 252,
     }
 
     MAGNIFICENT_MACARONS = {
@@ -421,7 +420,9 @@ class OptionsTrading:
         self.option_deltas = {}  # {strike: delta}
         self.underlying_position = 0  # Current position in VOLCANIC_ROCK
 
-    def calculate_bs_price(self, St: float, K: float, TTE: float, r: float, vol: float) -> float:
+    def calculate_bs_price(
+        self, St: float, K: float, TTE: float, r: float, vol: float
+    ) -> float:
         """Calculate Black-Scholes price for a European call option"""
         # Always use our class-level risk-free rate
         r = self.risk_free_rate
@@ -431,14 +432,19 @@ class OptionsTrading:
         if St <= 0 or K <= 0:
             return None
         try:
-            d1 = (math.log(St/K) + (r + 0.5 * vol * vol)
-                  * TTE) / (vol * math.sqrt(TTE))
+            d1 = (math.log(St / K) + (r + 0.5 * vol * vol) * TTE) / (
+                vol * math.sqrt(TTE)
+            )
             d2 = d1 - vol * math.sqrt(TTE)
-            return St * NormalDist().cdf(d1) - K * math.exp(-r * TTE) * NormalDist().cdf(d2)
+            return St * NormalDist().cdf(d1) - K * math.exp(
+                -r * TTE
+            ) * NormalDist().cdf(d2)
         except:
             return None
 
-    def calculate_vega(self, St: float, K: float, TTE: float, r: float, vol: float) -> float:
+    def calculate_vega(
+        self, St: float, K: float, TTE: float, r: float, vol: float
+    ) -> float:
         """Calculate Black-Scholes Vega"""
         # Always use our class-level risk-free rate
         r = self.risk_free_rate
@@ -446,14 +452,24 @@ class OptionsTrading:
         if vol <= 1e-6 or TTE <= 1e-6 or St <= 0 or K <= 0:
             return 0.0
         try:
-            d1 = (math.log(St/K) + (r + 0.5 * vol * vol)
-                  * TTE) / (vol * math.sqrt(TTE))
+            d1 = (math.log(St / K) + (r + 0.5 * vol * vol) * TTE) / (
+                vol * math.sqrt(TTE)
+            )
             vega = St * NormalDist().pdf(d1) * math.sqrt(TTE)
             return vega
         except:
             return 0.0
 
-    def calculate_iv(self, St: float, Vt: float, K: float, TTE: float, r: float = None, max_iter: int = 50, tol: float = 1e-3) -> float:
+    def calculate_iv(
+        self,
+        St: float,
+        Vt: float,
+        K: float,
+        TTE: float,
+        r: float = None,
+        max_iter: int = 50,
+        tol: float = 1e-3,
+    ) -> float:
         """Calculate implied volatility using Newton-Raphson method"""
         # Always use our class-level risk-free rate
         r = self.risk_free_rate
@@ -486,8 +502,9 @@ class OptionsTrading:
 
         self.iv_histories[strike].append(new_iv)
         if len(self.iv_histories[strike]) > 0:
-            self.current_ma_ivs[strike] = sum(
-                self.iv_histories[strike]) / len(self.iv_histories[strike])
+            self.current_ma_ivs[strike] = sum(self.iv_histories[strike]) / len(
+                self.iv_histories[strike]
+            )
         else:
             self.current_ma_ivs[strike] = self.default_iv
 
@@ -497,11 +514,11 @@ class OptionsTrading:
 
     def vol_curve_function(self, m, a, b, c):
         """Parabolic function for volatility curve: a + b*m + c*m^2"""
-        return a + b*m + c*m**2
+        return a + b * m + c * m**2
 
     def calculate_moneyness(self, S, K, TTE):
         """Calculate moneyness as per the hint: m_t = log(K/S)/sqrt(TTE)"""
-        return math.log(K/S) / math.sqrt(TTE)
+        return math.log(K / S) / math.sqrt(TTE)
 
     def update_vol_curve(self, moneyness: float, iv: float):
         """Add a new point to the volatility curve data and refit the curve"""
@@ -516,15 +533,14 @@ class OptionsTrading:
         if len(self.moneyness_iv_pairs) >= 3:
             try:
                 # Convert to pandas DataFrame for easier manipulation
-                df = pd.DataFrame(self.moneyness_iv_pairs,
-                                  columns=['moneyness', 'iv'])
+                df = pd.DataFrame(self.moneyness_iv_pairs, columns=["moneyness", "iv"])
 
                 # Create polynomial features
-                df['moneyness_squared'] = df['moneyness'] ** 2
+                df["moneyness_squared"] = df["moneyness"] ** 2
 
                 # Fit linear regression (equivalent to polynomial fit)
-                X = df[['moneyness', 'moneyness_squared']]
-                y = df['iv']
+                X = df[["moneyness", "moneyness_squared"]]
+                y = df["iv"]
 
                 # Add constant term
                 X = np.column_stack([np.ones(len(X)), X])
@@ -541,7 +557,8 @@ class OptionsTrading:
                 self.base_iv_history.append(base_iv)
 
                 logger.print(
-                    f"Fitted volatility curve: IV = {a:.4f} + {b:.4f}*m + {c:.4f}*m^2")
+                    f"Fitted volatility curve: IV = {a:.4f} + {b:.4f}*m + {c:.4f}*m^2"
+                )
                 logger.print(f"Base IV (ATM): {base_iv:.4f}")
             except Exception as e:
                 logger.print(f"Error fitting volatility curve: {e}")
@@ -559,7 +576,13 @@ class OptionsTrading:
             return sum(self.base_iv_history) / len(self.base_iv_history)
         return self.default_iv
 
-    def get_fair_value(self, state: TradingState, product_name: str, product_config: Dict, current_position: int) -> float:
+    def get_fair_value(
+        self,
+        state: TradingState,
+        product_name: str,
+        product_config: Dict,
+        current_position: int,
+    ) -> float:
         """Calculate fair value for an option using market-implied volatility and vol curve"""
         # Get underlying price using highest volume bid/ask
         if "VOLCANIC_ROCK" not in state.order_depths:
@@ -570,10 +593,12 @@ class OptionsTrading:
             return None
 
         # Get highest volume bid/ask for underlying
-        highest_vol_bid = max(
-            underlying_depth.buy_orders.items(), key=lambda x: x[1])[0]
-        highest_vol_ask = min(
-            underlying_depth.sell_orders.items(), key=lambda x: x[1])[0]
+        highest_vol_bid = max(underlying_depth.buy_orders.items(), key=lambda x: x[1])[
+            0
+        ]
+        highest_vol_ask = min(underlying_depth.sell_orders.items(), key=lambda x: x[1])[
+            0
+        ]
         underlying_price = (highest_vol_bid + highest_vol_ask) / 2
 
         # Extract strike price from symbol
@@ -587,14 +612,12 @@ class OptionsTrading:
         if not voucher_depth.buy_orders or not voucher_depth.sell_orders:
             return None
 
-        highest_vol_bid = max(
-            voucher_depth.buy_orders.items(), key=lambda x: x[1])[0]
-        highest_vol_ask = min(
-            voucher_depth.sell_orders.items(), key=lambda x: x[1])[0]
+        highest_vol_bid = max(voucher_depth.buy_orders.items(), key=lambda x: x[1])[0]
+        highest_vol_ask = min(voucher_depth.sell_orders.items(), key=lambda x: x[1])[0]
         voucher_price = (highest_vol_bid + highest_vol_ask) / 2
 
         # Calculate time to expiry (5 trading days)
-        T = product_config['expiry']
+        T = product_config["expiry"]
         # First calculate implied volatility from market price
         iv = self.calculate_iv(underlying_price, voucher_price, strike, T)
 
@@ -613,15 +636,18 @@ class OptionsTrading:
 
             # Calculate fair value using rolling average IV as requested
             fair_value = self.calculate_bs_price(
-                underlying_price, strike, T, self.risk_free_rate, rolling_iv)
+                underlying_price, strike, T, self.risk_free_rate, rolling_iv
+            )
 
             if fair_value is not None:
                 curve_iv = self.get_iv_from_curve(moneyness)
                 logger.print(f"Strike: {strike}, Moneyness: {moneyness:.4f}")
                 logger.print(
-                    f"Market Price: {voucher_price:.2f}, Fair Value: {fair_value:.2f}")
+                    f"Market Price: {voucher_price:.2f}, Fair Value: {fair_value:.2f}"
+                )
                 logger.print(
-                    f"Market IV: {iv:.4f}, Rolling IV: {rolling_iv:.4f}, Curve IV: {curve_iv:.4f}")
+                    f"Market IV: {iv:.4f}, Rolling IV: {rolling_iv:.4f}, Curve IV: {curve_iv:.4f}"
+                )
                 return round(fair_value)
 
         return None
@@ -632,8 +658,9 @@ class OptionsTrading:
             return 1.0 if St > K else 0.0
 
         try:
-            d1 = (math.log(St/K) + (self.risk_free_rate + 0.5 *
-                  vol * vol) * TTE) / (vol * math.sqrt(TTE))
+            d1 = (math.log(St / K) + (self.risk_free_rate + 0.5 * vol * vol) * TTE) / (
+                vol * math.sqrt(TTE)
+            )
             return NormalDist().cdf(d1)
         except:
             return None
@@ -665,14 +692,16 @@ class OptionsTrading:
             return 0.0
 
         # Get highest volume bid/ask for underlying
-        highest_vol_bid = max(
-            underlying_depth.buy_orders.items(), key=lambda x: x[1])[0]
-        highest_vol_ask = min(
-            underlying_depth.sell_orders.items(), key=lambda x: x[1])[0]
+        highest_vol_bid = max(underlying_depth.buy_orders.items(), key=lambda x: x[1])[
+            0
+        ]
+        highest_vol_ask = min(underlying_depth.sell_orders.items(), key=lambda x: x[1])[
+            0
+        ]
         underlying_price = (highest_vol_bid + highest_vol_ask) / 2
 
         # Calculate time to expiry
-        T = prod_conf['expiry']
+        T = prod_conf["expiry"]
 
         # Calculate delta for each option position
         for strike, position in self.option_positions.items():
@@ -737,8 +766,10 @@ class OptionsTrading:
                 position_diff += quantity
 
         logger.print(
-            f"Delta Hedge: Total Delta={total_delta:.2f}, Current Position={self.underlying_position}, Target={target_position}, Orders={len(orders)}")
+            f"Delta Hedge: Total Delta={total_delta:.2f}, Current Position={self.underlying_position}, Target={target_position}, Orders={len(orders)}"
+        )
         return orders
+
 
 # --- Trader Class ---
 
@@ -749,26 +780,28 @@ class Trader:
     def __init__(self):
         """Initialize the trader"""
         self.products = [
-            ProductData.RAINFOREST_RESIN,
-            ProductData.KELP,
-            ProductData.SQUID_INK,
-            ProductData.PICNIC_BASKET1,
-            ProductData.PICNIC_BASKET2,
-            # Good of baskets need to go after bsket due to the fact that i dont know how to code
-            ProductData.CROISSANTS,
-            ProductData.JAMS,
-            # ProductData.DJEMBES, #trding DJEMBES is negative EV rn now, just ignore it
-            ProductData.VOLCANIC_ROCK_VOUCHER_9500,
-            ProductData.VOLCANIC_ROCK_VOUCHER_9750,
-            ProductData.VOLCANIC_ROCK_VOUCHER_10000,
-            ProductData.VOLCANIC_ROCK_VOUCHER_10250,
-            ProductData.VOLCANIC_ROCK_VOUCHER_10500,
-            ProductData.VOLCANIC_ROCK, #DO NOT TRADE
-            #ProductData.MAGNIFICENT_MACARONS,
-
+            # ProductData.RAINFOREST_RESIN,
+            # ProductData.KELP,
+            # ProductData.SQUID_INK,
+            # ProductData.PICNIC_BASKET1,
+            # ProductData.PICNIC_BASKET2,
+            # # Good of baskets need to go after bsket due to the fact that i dont know how to code
+            # ProductData.CROISSANTS,
+            # ProductData.JAMS,
+            # # ProductData.DJEMBES, #trding DJEMBES is negative EV rn now, just ignore it
+            # ProductData.VOLCANIC_ROCK_VOUCHER_9500,
+            # ProductData.VOLCANIC_ROCK_VOUCHER_9750,
+            # ProductData.VOLCANIC_ROCK_VOUCHER_10000,
+            # ProductData.VOLCANIC_ROCK_VOUCHER_10250,
+            # ProductData.VOLCANIC_ROCK_VOUCHER_10500,
+            # ProductData.VOLCANIC_ROCK,  # DO NOT TRADE
+            ProductData.MAGNIFICENT_MACARONS,
         ]
-        self.trader_data = {"sma_history": {},
-                            "wma_history": {}, "squid_ink_history": []}
+        self.trader_data = {
+            "sma_history": {},
+            "wma_history": {},
+            "squid_ink_history": [],
+        }
         self.resin_window = deque(maxlen=10)
         self.kelp_window = deque(maxlen=10)
         self.volcanic_9500_window = deque(maxlen=10)
@@ -777,7 +810,14 @@ class Trader:
         self.volcanic_10250_window = deque(maxlen=10)
         self.volcanic_10500_window = deque(maxlen=10)
         self.options_trading = OptionsTrading()  # Initialize options trading
+        self.macaron_CSI = 55  # your critical sunlight index (tune me!)
+        self.macaron_low_sun_thresh = (
+            3  # # consecutive periods below CSI before “trend” kicks in
+        )
+        self.macaron_low_sun_count = 0  # running counter
+        self.pending_conversions = 0
 
+        # For magnificent macarons
         for product_config in self.products:
             name = product_config["name"]
             # Initialize SMA history for SMA and Mean Reversion methods
@@ -786,8 +826,7 @@ class Trader:
             # Initialize WMA history
             elif product_config.get("wma_weights"):
                 self.trader_data["wma_history"][name] = list()
-        logger.print("Trader Initialized. Trading:", [
-                     p["name"] for p in self.products])
+        logger.print("Trader Initialized. Trading:", [p["name"] for p in self.products])
         logger.print("Initial Trader Data:", self.trader_data)
 
     # --- Helper Methods for Pricing ---
@@ -803,8 +842,7 @@ class Trader:
             max(order_depth.buy_orders.keys()) if order_depth.buy_orders else None
         )
         best_ask = (
-            min(order_depth.sell_orders.keys()
-                ) if order_depth.sell_orders else None
+            min(order_depth.sell_orders.keys()) if order_depth.sell_orders else None
         )
         mid_price = None
         if best_bid is not None and best_ask is not None and best_ask > best_bid:
@@ -816,8 +854,7 @@ class Trader:
         self, state: TradingState, product_name: str, window_size: int
     ) -> int | None:
         # (SMA calculation logic unchanged - relaxed requirement)
-        _, _, current_mid_price = self._get_best_bid_ask_mid(
-            state, product_name)
+        _, _, current_mid_price = self._get_best_bid_ask_mid(state, product_name)
         history = self.trader_data["sma_history"].get(product_name, [])
         if current_mid_price is None:
             if history:
@@ -839,8 +876,7 @@ class Trader:
         self, state: TradingState, product_name: str, weights: List[float]
     ) -> int | None:
         # (WMA calculation logic unchanged)
-        _, _, current_mid_price = self._get_best_bid_ask_mid(
-            state, product_name)
+        _, _, current_mid_price = self._get_best_bid_ask_mid(state, product_name)
         if current_mid_price is None:
             return None
         history = self.trader_data["wma_history"].get(product_name, [])
@@ -860,8 +896,7 @@ class Trader:
             elif n_hist == 2:
                 weight_sum = weights[1] + weights[2]
                 fair_value = (
-                    (weights[1] * history[0] + weights[2]
-                     * history[1]) / weight_sum
+                    (weights[1] * history[0] + weights[2] * history[1]) / weight_sum
                     if weight_sum > 1e-9
                     else history[-1]
                 )
@@ -881,8 +916,7 @@ class Trader:
         reversion_strength: float,
     ) -> int | None:
         """Calculates fair value based on mean reversion logic."""
-        _, _, current_mid_price = self._get_best_bid_ask_mid(
-            state, product_name)
+        _, _, current_mid_price = self._get_best_bid_ask_mid(state, product_name)
         history = self.trader_data["sma_history"].get(
             product_name, []
         )  # Uses SMA history
@@ -935,12 +969,12 @@ class Trader:
         # Initialize window if not exists
         window = None
         if product_name == ProductData.RAINFOREST_RESIN["name"]:
-            if not hasattr(self, 'resin_window'):
+            if not hasattr(self, "resin_window"):
                 window = deque(maxlen=10)
             else:
                 window = self.resin_window
         elif product_name == ProductData.KELP["name"]:
-            if not hasattr(self, 'kelp_window'):
+            if not hasattr(self, "kelp_window"):
                 window = deque(maxlen=10)
             else:
                 window = self.kelp_window
@@ -957,8 +991,7 @@ class Trader:
             return orders, current_position
 
         # Update position tracking window
-        window.append(abs(current_position)
-                      >= position_limit * 0.95)
+        window.append(abs(current_position) >= position_limit * 0.95)
 
         # Determine liquidation flags
         soft_liquidate = False
@@ -1034,27 +1067,25 @@ class Trader:
             if to_buy_capacity > 0:
                 target_buy_price = max_buy_price
                 if buy_orders:
-                    popular_buy_price = max(
-                        buy_orders, key=lambda tup: tup[1])[0]
-                    target_buy_price = min(
-                        max_buy_price, popular_buy_price + 1)
+                    popular_buy_price = max(buy_orders, key=lambda tup: tup[1])[0]
+                    target_buy_price = min(max_buy_price, popular_buy_price + 1)
                 target_buy_price = min(target_buy_price, min_sell_price - 1)
                 if target_buy_price < min_sell_price:
                     orders.append(
-                        Order(product_name, target_buy_price, to_buy_capacity))
+                        Order(product_name, target_buy_price, to_buy_capacity)
+                    )
                     current_position += to_buy_capacity
 
             if to_sell_capacity > 0:
                 target_sell_price = min_sell_price
                 if sell_orders:
-                    popular_sell_price = min(
-                        sell_orders, key=lambda tup: tup[1])[0]
-                    target_sell_price = max(
-                        min_sell_price, popular_sell_price - 1)
+                    popular_sell_price = min(sell_orders, key=lambda tup: tup[1])[0]
+                    target_sell_price = max(min_sell_price, popular_sell_price - 1)
                 target_sell_price = max(target_sell_price, max_buy_price + 1)
                 if target_sell_price > max_buy_price:
                     orders.append(
-                        Order(product_name, target_sell_price, -to_sell_capacity))
+                        Order(product_name, target_sell_price, -to_sell_capacity)
+                    )
                     current_position -= to_sell_capacity
 
         return orders
@@ -1090,8 +1121,7 @@ class Trader:
                 current_position += max_buy
             else:
                 break
-        buy_orders_sorted = sorted(
-            order_depth.buy_orders.items(), reverse=True)
+        buy_orders_sorted = sorted(order_depth.buy_orders.items(), reverse=True)
         for price, volume in buy_orders_sorted:
             if price > fair_value:
                 max_sell = min(abs(volume), position_limit + current_position)
@@ -1105,8 +1135,7 @@ class Trader:
                 available_vol = order_depth.buy_orders[fair_value]
                 max_sell = min(available_vol, current_position)
                 max_sell = min(
-                    max_sell, position_limit +
-                    state.position.get(product_name, 0)
+                    max_sell, position_limit + state.position.get(product_name, 0)
                 )
             if max_sell > 0:
                 orders.append(Order(product_name, fair_value, -max_sell))
@@ -1115,8 +1144,7 @@ class Trader:
                 available_vol = abs(order_depth.sell_orders[fair_value])
                 max_buy = min(available_vol, abs(current_position))
                 max_buy = min(
-                    max_buy, position_limit -
-                    state.position.get(product_name, 0)
+                    max_buy, position_limit - state.position.get(product_name, 0)
                 )
             if max_buy > 0:
                 orders.append(Order(product_name, fair_value, max_buy))
@@ -1156,7 +1184,9 @@ class Trader:
             orders.append(Order(product_name, ask_price, -ask_size))
         return orders
 
-    def _get_highest_volume_bid_ask(self, state: TradingState, symbol: str) -> Tuple[Optional[float], Optional[float]]:
+    def _get_highest_volume_bid_ask(
+        self, state: TradingState, symbol: str
+    ) -> Tuple[Optional[float], Optional[float]]:
         """Get the bid and ask prices with the highest volume for a symbol."""
         try:
             order_depth = state.order_depths[symbol]
@@ -1201,8 +1231,7 @@ class Trader:
             # comp_bid, comp_ask, _ = self._get_best_bid_ask_mid(state, comp_sym)
 
             # With code to get highest volume bid/ask
-            comp_bid, comp_ask = self._get_highest_volume_bid_ask(
-                state, comp_sym)
+            comp_bid, comp_ask = self._get_highest_volume_bid_ask(state, comp_sym)
 
             if comp_bid is None or comp_ask is None:
                 return None, None
@@ -1222,9 +1251,7 @@ class Trader:
         theo_ask: float,
     ) -> tuple[List[Order], int]:
         # (Basket Arbitrage logic unchanged - uses theo_bid/ask range)
-        theo_bid, theo_ask = self.calculate_basket_theo_range(
-            state, product_config
-        )
+        theo_bid, theo_ask = self.calculate_basket_theo_range(state, product_config)
         orders = []
         if theo_bid is None or theo_ask is None:
             return orders, current_position
@@ -1246,8 +1273,7 @@ class Trader:
                 if allowed_buy > 0:
                     buy_volume = abs(basket_depth.sell_orders[best_basket_ask])
                     qty_to_buy = min(buy_volume, allowed_buy)
-                    orders.append(
-                        Order(product_name, int(best_basket_ask), qty_to_buy))
+                    orders.append(Order(product_name, int(best_basket_ask), qty_to_buy))
                     logger.print(
                         f"ARB BUY {product_name}: {qty_to_buy} @ {best_basket_ask} (TheoBid: {theo_bid:.2f}, Thr: {arb_threshold})"
                     )
@@ -1286,20 +1312,16 @@ class Trader:
         basket1_config = {
             "name": "PICNIC_BASKET1",
             "components": {"CROISSANTS": 6, "JAMS": 3, "DJEMBES": 1},
-            "pos_limit": 60
+            "pos_limit": 60,
         }
         basket2_config = {
             "name": "PICNIC_BASKET2",
             "components": {"CROISSANTS": 4, "JAMS": 2},
-            "pos_limit": 100
+            "pos_limit": 100,
         }
 
         # Component position limits
-        component_limits = {
-            "CROISSANTS": 250,
-            "JAMS": 350,
-            "DJEMBES": 60
-        }
+        component_limits = {"CROISSANTS": 250, "JAMS": 350, "DJEMBES": 60}
 
         # Calculate total component needs
         total_component_needs = {}
@@ -1312,7 +1334,7 @@ class Trader:
         component_positions = {
             "CROISSANTS": croissant_pos,
             "JAMS": jams_pos,
-            "DJEMBES": djembes_pos
+            "DJEMBES": djembes_pos,
         }
 
         # Calculate position differences
@@ -1357,8 +1379,7 @@ class Trader:
 
             else:  # Need to sell components
                 # Sort buy orders by price (descending)
-                buy_orders = sorted(
-                    comp_depth.buy_orders.items(), reverse=True)
+                buy_orders = sorted(comp_depth.buy_orders.items(), reverse=True)
                 remaining_qty = abs(diff)
 
                 for price, volume in buy_orders:
@@ -1379,64 +1400,66 @@ class Trader:
         product_config: Dict,
         current_pos: int,
     ) -> List[Order]:
-        """Handle trading logic for MAGNIFICENT_MACARONS based on sunlight index"""
-        orders = []
-
-        # Get sunlight index from observations
-        sunlight_index = None
+        """Two‑regime logic for MAGNIFICENT_MACARONS."""
+        orders: List[Order] = []
+        conv_obs = None
         if state.observations and state.observations.conversionObservations:
-            for product, obs in state.observations.conversionObservations.items():
-                if hasattr(obs, 'sunlightIndex'):
-                    sunlight_index = obs.sunlightIndex
-                    break
+            conv_obs = state.observations.conversionObservations.get(product_name)
 
-        # Liquidate if sunlight <= 60
-        if sunlight_index is not None and sunlight_index <= 60:
-            if current_pos != 0:
-                # Get order book
-                order_depth = state.order_depths.get(product_name)
-                if order_depth:
-                    # Liquidate position
-                    if current_pos > 0:  # Need to sell
-                        # Sort buy orders by price (descending)
-                        buy_orders = sorted(
-                            order_depth.buy_orders.items(), reverse=True)
-                        for price, volume in buy_orders:
-                            if current_pos <= 0:
-                                break
-                            quantity = min(current_pos, abs(volume))
-                            orders.append(
-                                Order(product_name, price, -quantity))
-                            current_pos -= quantity
-                    else:  # Need to buy
-                        # Sort sell orders by price (ascending)
-                        sell_orders = sorted(order_depth.sell_orders.items())
-                        for price, volume in sell_orders:
-                            if current_pos >= 0:
-                                break
-                            quantity = min(abs(current_pos), abs(volume))
-                            orders.append(Order(product_name, price, quantity))
-                            current_pos += quantity
+        # 1) grab sunlight index
+        sunlight = (
+            conv_obs.sunlightIndex
+            if conv_obs and hasattr(conv_obs, "sunlightIndex")
+            else None
+        )
+
+        # 2) update low‑sun streak
+        if sunlight is not None and sunlight < self.macaron_CSI:
+            self.macaron_low_sun_count += 1
         else:
-            # Apply mean reversion if sunlight > 60
-            if product_config.get("fv_method") == "mean_reversion":
-                calculated_fv = self.calculate_mean_reversion_fair_value(
-                    state,
-                    product_name,
-                    product_config["sma_window"],
-                    product_config["reversion_strength"],
+            self.macaron_low_sun_count = 0
+
+        # 3) low‑sun regime: momentum/trend
+        if self.macaron_low_sun_count >= self.macaron_low_sun_thresh and conv_obs:
+            # compute effective chef‑ask cost
+            cost = conv_obs.askPrice + conv_obs.transportFees + conv_obs.importTariff
+            # find best market bid
+            depth = state.order_depths.get(product_name)
+            if depth and depth.buy_orders:
+                best_bid = max(depth.buy_orders.keys())
+                # if there’s a pure arbitrage opportunity
+                if best_bid > cost:
+                    # how many we can actually convert+sell
+                    cap = min(
+                        product_config.get("conversion_limit", 10),
+                        product_config["pos_limit"] - current_pos,
+                    )
+                    if cap > 0:
+                        # request conversion from the chefs
+                        self.pending_conversions += cap
+                        # immediately flip them into the highest market bid
+                        orders.append(Order(product_name, best_bid, -cap))
+                        # update our internal pos estimate
+                        current_pos += cap
+
+        # 4) high‑sun regime: mean‑revert / market‑making
+        else:
+            # build a fair value off SMA + sugar adjust (reuse your MR code)
+            fv = self.calculate_mean_reversion_fair_value(
+                state,
+                product_name,
+                product_config["sma_window"],
+                product_config["reversion_strength"],
+            )
+            if fv is not None:
+                product_config["fair_value"] = fv
+                # use your normal market_take / market_make
+                take, pos_after = self.market_take(
+                    state, product_name, product_config, current_pos
                 )
-                if calculated_fv is not None:
-                    product_config["fair_value"] = calculated_fv
-                    # Use market take and make with the calculated fair value
-                    take_orders, pos_after_take = self.market_take(
-                        state, product_name, product_config, current_pos
-                    )
-                    orders.extend(take_orders)
-                    make_orders = self.market_make(
-                        product_name, product_config, pos_after_take
-                    )
-                    orders.extend(make_orders)
+                orders.extend(take)
+                make = self.market_make(product_name, product_config, pos_after)
+                orders.extend(make)
 
         return orders
 
@@ -1445,6 +1468,7 @@ class Trader:
         # logger.print(f"\n--- Timestamp: {state.timestamp} ---")
 
         # --- Load Trader State ---
+        self.pending_conversions = 0
         self.trader_data = {"sma_history": {}, "wma_history": {}}
         if state.traderData:
             try:
@@ -1457,11 +1481,9 @@ class Trader:
                     self.trader_data = loaded_data
                     # logger.print("Loaded previous trader data.")
                 else:
-                    logger.print(
-                        "WARN: traderData format invalid, using default.")
+                    logger.print("WARN: traderData format invalid, using default.")
             except Exception as e:
-                logger.print(
-                    f"ERROR loading traderData: {e}. Using default state.")
+                logger.print(f"ERROR loading traderData: {e}. Using default state.")
         for prod_conf in self.products:  # Ensure history keys exist
             name = prod_conf["name"]
             if (
@@ -1534,10 +1556,15 @@ class Trader:
 
             if product_type == "standard":
                 if calculated_fv is not None:
-                    if product_name == ProductData.RAINFOREST_RESIN["name"] or product_name == ProductData.KELP["name"]:
+                    if (
+                        product_name == ProductData.RAINFOREST_RESIN["name"]
+                        or product_name == ProductData.KELP["name"]
+                    ):
                         new_orders = self.old_market_make(
-                            state, product_name, product_config, current_positions.get(
-                                product_name, 0)
+                            state,
+                            product_name,
+                            product_config,
+                            current_positions.get(product_name, 0),
                         )
                         product_orders.extend(new_orders)
                     # elif product_name == ProductData.SQUID_INK["name"]:
@@ -1559,7 +1586,10 @@ class Trader:
                         f"WARN ({product_name}): Skipping standard trading, failed FV calc."
                     )
             # product_type == "basket":
-            elif product_name == ProductData.PICNIC_BASKET2["name"] or product_name == ProductData.PICNIC_BASKET1["name"]:
+            elif (
+                product_name == ProductData.PICNIC_BASKET2["name"]
+                or product_name == ProductData.PICNIC_BASKET1["name"]
+            ):
 
                 # Check if theoretical range was successfully calculated
                 theo_bid_calc = product_config.get("theo_bid")
@@ -1620,8 +1650,7 @@ class Trader:
                         product_orders.extend(make_orders)
             elif product_type == "VOLCANIC_ROCK":
                 # Generate delta hedging orders
-                hedge_orders = self.options_trading.delta_hedge(
-                    state, prod_conf)
+                hedge_orders = self.options_trading.delta_hedge(state, prod_conf)
                 product_orders.extend(hedge_orders)
 
             if product_name != ProductData.CROISSANTS["name"]:
@@ -1637,7 +1666,9 @@ class Trader:
         except Exception as e:
             logger.print(f"ERROR encoding traderData: {e}.")
 
-        # print(result)
+        # print(result)i
+        conversions = self.pending_conversions
+
         logger.flush(state, result, conversions, trader_data_out)
 
         return result, conversions, trader_data_out
