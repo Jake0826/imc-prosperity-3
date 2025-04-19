@@ -816,6 +816,11 @@ class Trader:
         )
         self.macaron_low_sun_count = 0  # running counter
         self.pending_conversions = 0
+        self.sugar_window = 20
+        self.sugar_trend_thresh = 2.0
+        self.sugar_alpha = 0.5
+        self.sugar_hist = deque(maxlen=self.sugar_window)
+        self.prev_macaron_mid = None
 
         # For magnificent macarons
         for product_config in self.products:
@@ -1400,66 +1405,98 @@ class Trader:
         product_config: Dict,
         current_pos: int,
     ) -> List[Order]:
-        """Two‑regime logic for MAGNIFICENT_MACARONS."""
+        """Two‑regime logic for MAGNIFICENT_MACARONS with sugar‐tilt."""
         orders: List[Order] = []
+
+        # 1) grab sugar price and update sugar‐SMA
+        sugar = None
+        if state.observations and state.observations.plainValueObservations:
+            sugar = state.observations.plainValueObservations.get("SUGAR", None)
+        if sugar is not None:
+            self.sugar_hist.append(sugar)
+        sugar_sma = (
+            sum(self.sugar_hist) / len(self.sugar_hist)
+            if self.sugar_hist
+            else sugar or 0.0
+        )
+        sugar_dev = (sugar - sugar_sma) if sugar is not None else 0.0
+
+        # 2) grab conversion observation & sunlight
         conv_obs = None
         if state.observations and state.observations.conversionObservations:
             conv_obs = state.observations.conversionObservations.get(product_name)
-
-        # 1) grab sunlight index
         sunlight = (
             conv_obs.sunlightIndex
             if conv_obs and hasattr(conv_obs, "sunlightIndex")
             else None
         )
 
-        # 2) update low‑sun streak
+        # 3) update low‑sun streak
         if sunlight is not None and sunlight < self.macaron_CSI:
             self.macaron_low_sun_count += 1
         else:
             self.macaron_low_sun_count = 0
 
-        # 3) low‑sun regime: momentum/trend
-        if self.macaron_low_sun_count >= self.macaron_low_sun_thresh and conv_obs:
-            # compute effective chef‑ask cost
-            cost = conv_obs.askPrice + conv_obs.transportFees + conv_obs.importTariff
-            # find best market bid
-            depth = state.order_depths.get(product_name)
-            if depth and depth.buy_orders:
-                best_bid = max(depth.buy_orders.keys())
-                # if there’s a pure arbitrage opportunity
-                if best_bid > cost:
-                    # how many we can actually convert+sell
-                    cap = min(
-                        product_config.get("conversion_limit", 10),
-                        product_config["pos_limit"] - current_pos,
-                    )
-                    if cap > 0:
-                        # request conversion from the chefs
-                        self.pending_conversions += cap
-                        # immediately flip them into the highest market bid
-                        orders.append(Order(product_name, best_bid, -cap))
-                        # update our internal pos estimate
-                        current_pos += cap
+        depth = state.order_depths.get(product_name)
 
-        # 4) high‑sun regime: mean‑revert / market‑making
-        else:
-            # build a fair value off SMA + sugar adjust (reuse your MR code)
-            fv = self.calculate_mean_reversion_fair_value(
-                state,
-                product_name,
-                product_config["sma_window"],
-                product_config["reversion_strength"],
-            )
-            if fv is not None:
-                product_config["fair_value"] = fv
-                # use your normal market_take / market_make
-                take, pos_after = self.market_take(
-                    state, product_name, product_config, current_pos
+        # 4a) low‑sun + sugar‐momentum regime → convert & flip
+        if (
+            self.macaron_low_sun_count >= self.macaron_low_sun_thresh
+            and sugar_dev > self.sugar_trend_thresh
+            and conv_obs
+            and depth
+            and depth.buy_orders
+        ):
+            cost = conv_obs.askPrice + conv_obs.transportFees + conv_obs.importTariff
+            best_bid = max(depth.buy_orders.keys())
+            if best_bid > cost:
+                cap = min(
+                    product_config.get("conversion_limit", 10),
+                    product_config["pos_limit"] - current_pos,
                 )
-                orders.extend(take)
-                make = self.market_make(product_name, product_config, pos_after)
-                orders.extend(make)
+                if cap > 0:
+                    self.pending_conversions += cap
+                    orders.append(Order(product_name, best_bid, -cap))
+                    current_pos += cap
+
+        # 4b) high‑sun regime: split sugar‐momentum vs sugar‐tilted mean‑reversion
+        else:
+            if depth and depth.buy_orders and depth.sell_orders:
+                best_bid = max(depth.buy_orders.keys())
+                best_ask = min(depth.sell_orders.keys())
+                mid = (best_bid + best_ask) / 2
+
+                # (i) sugar‐driven momentum
+                if (
+                    self.prev_macaron_mid is not None
+                    and sugar_dev > self.sugar_trend_thresh
+                ):
+                    qty = product_config.get("max_order_size", 1)
+                    if mid > self.prev_macaron_mid:
+                        orders.append(Order(product_name, mid, qty))
+                    elif mid < self.prev_macaron_mid:
+                        orders.append(Order(product_name, mid, -qty))
+
+                # (ii) otherwise mean‑revert + market make, tilted by sugar_dev
+                else:
+                    fv = self.calculate_mean_reversion_fair_value(
+                        state,
+                        product_name,
+                        product_config["sma_window"],
+                        product_config["reversion_strength"],
+                    )
+                    if fv is not None:
+                        fv_tilted = fv + self.sugar_alpha * sugar_dev
+                        product_config["fair_value"] = int(round(fv_tilted))
+                        take, pos_after = self.market_take(
+                            state, product_name, product_config, current_pos
+                        )
+                        orders.extend(take)
+                        make = self.market_make(product_name, product_config, pos_after)
+                        orders.extend(make)
+
+                # remember for next tick
+                self.prev_macaron_mid = mid
 
         return orders
 
