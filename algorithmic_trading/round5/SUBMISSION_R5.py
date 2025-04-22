@@ -422,10 +422,10 @@ class OptionsTrading:
         # For volatility curve fitting
         # List of (moneyness, iv) pairs for curve fitting
         self.moneyness_iv_pairs = []
-        self.max_curve_points = 10  # Maximum number of points to keep for curve fitting
+        self.max_curve_points = 35  # Maximum number of points to keep for curve fitting
         self.vol_curve_params = None  # Parameters for the fitted volatility curve
         # History of base IVs (at-the-money)
-        self.base_iv_history = deque(maxlen=20)
+        self.base_iv_history = deque(maxlen=35)
 
         # For delta hedging
         self.option_positions = {}  # {strike: position}
@@ -509,7 +509,7 @@ class OptionsTrading:
     def update_iv(self, strike: float, new_iv: float):
         """Update the IV history and calculate new moving average for specific strike"""
         if strike not in self.iv_histories:
-            self.iv_histories[strike] = deque(maxlen=20)
+            self.iv_histories[strike] = deque(maxlen=35)
             self.current_ma_ivs[strike] = self.default_iv
 
         self.iv_histories[strike].append(new_iv)
