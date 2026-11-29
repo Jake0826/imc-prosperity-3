@@ -13,11 +13,11 @@ The final submission is [`algorithmic_trading/round5/SUBMISSION_R5.py`](algorith
 | **Rainforest Resin** | Market making around a fixed fair value of 10,000 |
 | **Kelp** | Market making around a 15-tick simple moving average |
 | **Squid Ink** | Market making around a weighted moving average that leans heavily on the latest price |
-| **Picnic Baskets 1 & 2** (Croissants, Jams, Djembes) | Basket arbitrage: price each basket from its components and trade when the basket moves past the components' value by a set threshold (70 for Basket 1, 35 for Basket 2), then trade the components to stay hedged. Components that aren't needed for hedging are market-made around a mean-reverting fair value |
+| **Picnic Baskets 1 & 2** (Croissants, Jams, Djembes) | Basket arbitrage: price each basket from its components and trade when the basket moves past the components' value by a set threshold (70 for Basket 1, 35 for Basket 2), then trade the components to offset the baskets' exposure |
 | **Volcanic Rock Vouchers** (5 strikes) | Options trading: back out Black–Scholes implied volatility for each strike, fit a rolling parabolic volatility smile in moneyness log(K/S)/√T, trade each voucher against its smile-implied fair value, and delta-hedge the book with Volcanic Rock |
 | **Magnificent Macarons** | Regime model on the sunlight index and sugar price: during a sustained low-sunlight stretch with rising sugar, sell locally and convert from the foreign market whenever the local bid beats the import cost (ask + transport fees + tariff); otherwise, market-make around a mean-reverting fair value tilted by sugar's deviation from its average |
 
-Shared execution logic used across products:
+Shared execution logic used for most products:
 
 - **Market taking:** buy any ask below fair value and sell any bid above it, up to position limits. When inventory passes a threshold, trade at fair value to reduce it.
 - **Inventory-aware market making:** quote at fair value ± a base edge. When the position gets large, quote the side that would grow it further away and quote the side that reduces it at fair value, so inventory drifts back toward flat.
